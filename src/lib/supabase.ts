@@ -1,7 +1,12 @@
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+// These are public browser credentials (publishable key), not service-role secrets.
+// Environment variables override the fallback when the hosting platform provides them.
+const supabaseUrl =
+  import.meta.env.VITE_SUPABASE_URL || 'https://cofzxxiqtdbgxewvytiy.supabase.co';
+const supabaseAnonKey =
+  import.meta.env.VITE_SUPABASE_ANON_KEY ||
+  'sb_publishable_mWBDP2QtLqJ2pzCHiy7QtQ_onwMpncB';
 
 export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
