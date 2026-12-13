@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Search, MapPin, Heart, ShoppingBag, Menu, ArrowLeft, SlidersHorizontal, ShieldCheck, Store, Plus, ChevronDown, LayoutGrid, UserRound, Bell, X, Package, CheckCircle2 } from 'lucide-react';
 import { categories, products, type Product } from './data';
+import { supabase, isSupabaseConfigured } from './lib/supabase';
 
 const formatPrice = (value: number) => new Intl.NumberFormat('ar-MR').format(value) + ' أوقية';
 type Panel = 'account' | 'notifications' | 'seller' | 'favorites' | 'product' | 'stores' | 'how' | null;
@@ -15,6 +16,76 @@ export default function App() {
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [notice, setNotice] = useState('');
   const [sellerSent, setSellerSent] = useState(false);
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authName, setAuthName] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+  const [userEmail, setUserEmail] = useState('');
+
+  useEffect(() => {
+    if (!supabase) return;
+    supabase.auth.getSession().then(({ data }) => setUserEmail(data.session?.user.email ?? ''));
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUserEmail(session?.user.email ?? '');
+    });
+    return () => listener.subscription.unsubscribe();
+  }, []);
+
+  const handleAuth = async () => {
+    if (!isSupabaseConfigured || !supabase) {
+      showNotice('إعداد الاتصال غير موجود. أضف متغيرات Supabase في إعدادات المشروع ثم أعد تشغيله.');
+      return;
+    }
+    if (!authEmail.trim() || !authPassword) {
+      showNotice('أدخل البريد الإلكتروني وكلمة المرور.');
+      return;
+    }
+    if (authMode === 'signup' && authPassword.length < 6) {
+      showNotice('كلمة المرور يجب أن تكون 6 أحرف على الأقل.');
+      return;
+    }
+    setAuthBusy(true);
+    try {
+      if (authMode === 'signup') {
+        const { data, error } = await supabase.auth.signUp({
+          email: authEmail.trim(),
+          password: authPassword,
+          options: { data: { full_name: authName.trim() } },
+        });
+        if (error) throw error;
+        if (data.session) {
+          setPanel(null);
+          showNotice('تم إنشاء الحساب وتسجيل الدخول بنجاح.');
+        } else {
+          showNotice('تم إنشاء الحساب. افحص بريدك الإلكتروني لتأكيده ثم سجّل الدخول.');
+          setAuthMode('login');
+        }
+      } else {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: authEmail.trim(),
+          password: authPassword,
+        });
+        if (error) throw error;
+        setPanel(null);
+        showNotice('تم تسجيل الدخول بنجاح.');
+      }
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'تعذر إكمال العملية. حاول مرة أخرى.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (!supabase) return;
+    const { error } = await supabase.auth.signOut();
+    if (error) showNotice(error.message);
+    else {
+      setPanel(null);
+      showNotice('تم تسجيل الخروج.');
+    }
+  };
 
   const visibleProducts = useMemo(() => products.filter((product) => {
     const matchesCategory = activeCategory === 'الكل' || product.category === activeCategory;
@@ -77,7 +148,7 @@ export default function App() {
 
       {notice && <div className="toast" role="status"><CheckCircle2 size={18}/>{notice}</div>}
       {panel && <div className="modal-backdrop" onClick={() => setPanel(null)}><section className="app-modal" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}><button className="modal-close" aria-label="إغلاق" onClick={() => setPanel(null)}><X size={20}/></button>
-        {panel === 'account' && <><span className="modal-icon"><UserRound/></span><h2>حسابك في بيع وشري</h2><p>سجّل الدخول أو أنشئ حسابًا للبدء في التسوق ومتابعة طلباتك.</p><label>رقم الهاتف أو البريد الإلكتروني<input className="modal-input" placeholder="مثال: 22xxxxxx أو name@email.com"/></label><label>كلمة المرور<input className="modal-input" type="password" placeholder="أدخل كلمة المرور"/></label><button className="modal-primary" onClick={() => showNotice('تسجيل الدخول سيُفعّل بعد ربط خدمة الحسابات وقاعدة البيانات.')}>تسجيل الدخول</button><button className="modal-secondary" onClick={() => showNotice('إنشاء الحساب سيُفعّل بعد ربط خدمة الحسابات.')}>إنشاء حساب جديد</button><small className="demo-note">واجهة توضيحية فقط؛ الحسابات لم تُربط بالخادم بعد.</small></>}
+        {panel === 'account' && <><span className="modal-icon"><UserRound/></span><h2>حسابك في بيع وشري</h2>{userEmail ? <><p>أنت مسجل الدخول بالبريد: <b>{userEmail}</b></p><button className="modal-primary" onClick={handleSignOut}>تسجيل الخروج</button></> : <><p>{authMode === 'login' ? 'سجّل الدخول لمتابعة مشترياتك وطلباتك.' : 'أنشئ حساب مشتري جديدًا للبدء.'}</p>{authMode === 'signup' && <label>الاسم الكامل<input className="modal-input" value={authName} onChange={(event) => setAuthName(event.target.value)} placeholder="اكتب اسمك"/></label>}<label>البريد الإلكتروني<input className="modal-input" type="email" autoComplete="email" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="name@example.com"/></label><label>كلمة المرور<input className="modal-input" type="password" autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} placeholder="6 أحرف على الأقل"/></label><button className="modal-primary" disabled={authBusy} onClick={handleAuth}>{authBusy ? 'جارٍ التنفيذ...' : authMode === 'login' ? 'تسجيل الدخول' : 'إنشاء الحساب'}</button><button className="modal-secondary" disabled={authBusy} onClick={() => setAuthMode(authMode === 'login' ? 'signup' : 'login')}>{authMode === 'login' ? 'إنشاء حساب جديد' : 'لدي حساب بالفعل'}</button><small className="demo-note">{isSupabaseConfigured ? 'اتصال Supabase مهيأ. استخدم بريدًا إلكترونيًا حقيقيًا لتأكيد الحساب إذا طُلب ذلك.' : 'يلزم إعداد متغيرات اتصال Supabase قبل استخدام الحسابات.'}</small></>}</>}
         {panel === 'notifications' && <><span className="modal-icon"><Bell/></span><h2>الإشعارات</h2><div className="modal-empty"><Bell size={25}/><b>لا توجد إشعارات حتى الآن</b><span>ستظهر هنا تحديثات طلباتك ورسائل المتجر.</span></div></>}
         {panel === 'seller' && <>{sellerSent ? <><span className="modal-icon success"><CheckCircle2/></span><h2>تم تسجيل الطلب التجريبي</h2><p>هذا التأكيد محلي داخل المعاينة فقط. لن يصل الطلب إلى مدير المنصة حتى نربط قاعدة البيانات.</p><button className="modal-primary" onClick={() => setPanel(null)}>حسنًا</button></> : <><span className="modal-icon"><Store/></span><h2>طلب الانضمام كبائع</h2><p>كل حساب يبدأ كمشتري. أرسل بيانات متجرك ليراجعها مدير المنصة.</p><label>اسم المتجر<input className="modal-input" placeholder="اكتب اسم متجرك"/></label><label>المدينة<select className="modal-input" defaultValue=""><option value="" disabled>اختر المدينة</option><option>نواكشوط</option><option>نواذيبو</option><option>أطار</option><option>كيفه</option><option>العيون</option><option>مدينة أخرى</option></select></label><label>وصف مختصر للمتجر<textarea className="modal-input" rows={3} placeholder="ما المنتجات التي ستبيعها؟"/></label><button className="modal-primary" onClick={() => setSellerSent(true)}>إرسال طلب تجريبي</button><small className="demo-note">لن تُمنح صلاحية البائع تلقائيًا؛ موافقة مدير المنصة مطلوبة.</small></>}</>}
         {panel === 'favorites' && <><span className="modal-icon"><Heart/></span><h2>منتجاتك المفضلة</h2>{favorites.length ? <div className="favorite-list">{products.filter((p) => favorites.includes(p.id)).map((p) => <button key={p.id} onClick={() => openProduct(p)}><img src={p.image} alt=""/><span><b>{p.title}</b><small>{formatPrice(p.price)}</small></span></button>)}</div> : <div className="modal-empty"><Heart size={25}/><b>لم تضف منتجات للمفضلة بعد</b><span>اضغط على القلب في أي منتج لحفظه هنا.</span></div>}</>}
