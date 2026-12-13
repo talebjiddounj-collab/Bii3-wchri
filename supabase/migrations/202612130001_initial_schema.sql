@@ -244,7 +244,7 @@ declare
   v_total numeric(14,2) := 0;
 begin
   if v_buyer_id is null then raise exception 'Authentication required'; end if;
-  if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 or jsonb_array_length(p_items) > 50 then
+  if p_items is null or jsonb_typeof(p_items) is distinct from 'array' or jsonb_array_length(p_items) = 0 or jsonb_array_length(p_items) > 50 then
     raise exception 'Invalid order items';
   end if;
 
@@ -355,6 +355,11 @@ using (
   or public.is_platform_admin()
 );
 
+create policy "stores_admin_update" on public.stores
+for update to authenticated
+using (public.is_platform_admin())
+with check (public.is_platform_admin());
+
 create policy "categories_read_active" on public.categories
 for select to anon, authenticated
 using (is_active or public.is_platform_admin());
@@ -392,6 +397,11 @@ create policy "products_store_owner_delete" on public.products
 for delete to authenticated
 using (exists (select 1 from public.stores s where s.id = store_id and s.owner_id = (select auth.uid())));
 
+create policy "products_admin_manage" on public.products
+for all to authenticated
+using (public.is_platform_admin())
+with check (public.is_platform_admin());
+
 create policy "addresses_own_all" on public.addresses
 for all to authenticated
 using (user_id = (select auth.uid()))
@@ -407,8 +417,8 @@ using (
 
 create policy "orders_store_owner_update" on public.orders
 for update to authenticated
-using (exists (select 1 from public.stores s where s.id = store_id and s.owner_id = (select auth.uid())))
-with check (exists (select 1 from public.stores s where s.id = store_id and s.owner_id = (select auth.uid())));
+using (exists (select 1 from public.stores s where s.id = store_id and s.owner_id = (select auth.uid())) or public.is_platform_admin())
+with check (exists (select 1 from public.stores s where s.id = store_id and s.owner_id = (select auth.uid())) or public.is_platform_admin());
 
 create policy "order_items_read_related_order" on public.order_items
 for select to authenticated
@@ -442,9 +452,13 @@ grant update (status, admin_note, reviewed_by, reviewed_at) on public.seller_app
 grant insert, update, delete on public.products to authenticated;
 grant insert, select, update, delete on public.addresses to authenticated;
 grant update (status) on public.orders to authenticated;
+grant update (status) on public.stores to authenticated;
 grant all on public.categories to authenticated;
 
 grant usage on schema public to anon, authenticated;
+revoke all on function public.is_platform_admin() from public, anon;
+revoke all on function public.approve_seller_application(uuid, boolean, text) from public, anon;
+revoke all on function public.place_order(uuid, jsonb, uuid, text) from public, anon;
 grant execute on function public.is_platform_admin() to authenticated;
 grant execute on function public.approve_seller_application(uuid, boolean, text) to authenticated;
 grant execute on function public.place_order(uuid, jsonb, uuid, text) to authenticated;
