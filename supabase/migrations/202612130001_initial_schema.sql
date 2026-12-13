@@ -322,19 +322,23 @@ alter table public.order_items enable row level security;
 alter table public.notifications enable row level security;
 
 -- 7) Policies
+drop policy if exists "profiles_read_self_or_admin" on public.profiles;
 create policy "profiles_read_self_or_admin" on public.profiles
 for select to authenticated
 using (id = (select auth.uid()) or public.is_platform_admin());
 
+drop policy if exists "profiles_update_self_or_admin" on public.profiles;
 create policy "profiles_update_self_or_admin" on public.profiles
 for update to authenticated
 using (id = (select auth.uid()) or public.is_platform_admin())
 with check (id = (select auth.uid()) or public.is_platform_admin());
 
+drop policy if exists "seller_apps_read_own_or_admin" on public.seller_applications;
 create policy "seller_apps_read_own_or_admin" on public.seller_applications
 for select to authenticated
 using (user_id = (select auth.uid()) or public.is_platform_admin());
 
+drop policy if exists "seller_apps_submit_own" on public.seller_applications;
 create policy "seller_apps_submit_own" on public.seller_applications
 for insert to authenticated
 with check (
@@ -342,11 +346,13 @@ with check (
   and exists (select 1 from public.profiles p where p.id = (select auth.uid()) and p.role = 'customer' and p.account_status = 'active')
 );
 
+drop policy if exists "seller_apps_admin_update" on public.seller_applications;
 create policy "seller_apps_admin_update" on public.seller_applications
 for update to authenticated
 using (public.is_platform_admin())
 with check (public.is_platform_admin());
 
+drop policy if exists "stores_read_active_or_owner_or_admin" on public.stores;
 create policy "stores_read_active_or_owner_or_admin" on public.stores
 for select to anon, authenticated
 using (
@@ -355,20 +361,24 @@ using (
   or public.is_platform_admin()
 );
 
+drop policy if exists "stores_admin_update" on public.stores;
 create policy "stores_admin_update" on public.stores
 for update to authenticated
 using (public.is_platform_admin())
 with check (public.is_platform_admin());
 
+drop policy if exists "categories_read_active" on public.categories;
 create policy "categories_read_active" on public.categories
 for select to anon, authenticated
 using (is_active or public.is_platform_admin());
 
+drop policy if exists "categories_admin_manage" on public.categories;
 create policy "categories_admin_manage" on public.categories
 for all to authenticated
 using (public.is_platform_admin())
 with check (public.is_platform_admin());
 
+drop policy if exists "products_read_active_or_owner_or_admin" on public.products;
 create policy "products_read_active_or_owner_or_admin" on public.products
 for select to anon, authenticated
 using (
@@ -377,6 +387,7 @@ using (
   or public.is_platform_admin()
 );
 
+drop policy if exists "products_store_owner_insert" on public.products;
 create policy "products_store_owner_insert" on public.products
 for insert to authenticated
 with check (
@@ -388,25 +399,30 @@ with check (
   )
 );
 
+drop policy if exists "products_store_owner_update" on public.products;
 create policy "products_store_owner_update" on public.products
 for update to authenticated
 using (exists (select 1 from public.stores s where s.id = store_id and s.owner_id = (select auth.uid())))
 with check (exists (select 1 from public.stores s where s.id = store_id and s.owner_id = (select auth.uid())));
 
+drop policy if exists "products_store_owner_delete" on public.products;
 create policy "products_store_owner_delete" on public.products
 for delete to authenticated
 using (exists (select 1 from public.stores s where s.id = store_id and s.owner_id = (select auth.uid())));
 
+drop policy if exists "products_admin_manage" on public.products;
 create policy "products_admin_manage" on public.products
 for all to authenticated
 using (public.is_platform_admin())
 with check (public.is_platform_admin());
 
+drop policy if exists "addresses_own_all" on public.addresses;
 create policy "addresses_own_all" on public.addresses
 for all to authenticated
 using (user_id = (select auth.uid()))
 with check (user_id = (select auth.uid()));
 
+drop policy if exists "orders_read_buyer_store_owner_or_admin" on public.orders;
 create policy "orders_read_buyer_store_owner_or_admin" on public.orders
 for select to authenticated
 using (
@@ -415,11 +431,13 @@ using (
   or public.is_platform_admin()
 );
 
+drop policy if exists "orders_store_owner_update" on public.orders;
 create policy "orders_store_owner_update" on public.orders
 for update to authenticated
 using (exists (select 1 from public.stores s where s.id = store_id and s.owner_id = (select auth.uid())) or public.is_platform_admin())
 with check (exists (select 1 from public.stores s where s.id = store_id and s.owner_id = (select auth.uid())) or public.is_platform_admin());
 
+drop policy if exists "order_items_read_related_order" on public.order_items;
 create policy "order_items_read_related_order" on public.order_items
 for select to authenticated
 using (
@@ -433,6 +451,7 @@ using (
   )
 );
 
+drop policy if exists "notifications_read_own_or_admin" on public.notifications;
 create policy "notifications_read_own_or_admin" on public.notifications
 for select to authenticated
 using (user_id = (select auth.uid()) or public.is_platform_admin());
