@@ -83,15 +83,16 @@ export default function App() {
       const live = (data ?? []).map((p: any, index: number) => ({ id: 100000 + index, db_id: p.id, store_id: p.store_id, title: p.title, category: p.categories?.name_ar ?? 'منتجات متنوعة', price: Number(p.price_mru), city: p.city, condition: p.condition === 'new' ? 'جديد' : p.condition === 'used' ? 'مستعمل' : 'مجدد', image: p.image_urls?.[0] || 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=900&q=80' }));
       setDbProducts(live);
     });
-    supabase.from('categories').select('id').limit(1)
-      .then(({ error }) => {
+    void (async () => {
+      try {
+        const { error } = await supabase.from('categories').select('id').limit(1);
         if (!active) return;
         setDbStatus(error ? `تعذر الوصول إلى قاعدة البيانات: ${error.message}` : 'اتصال قاعدة البيانات يعمل بنجاح.');
-      })
-      .catch((error: unknown) => {
+      } catch (error: unknown) {
         if (!active) return;
         setDbStatus(`فشل الاتصال: ${error instanceof Error ? error.message : 'خطأ غير معروف'}`);
-      });
+      }
+    })();
 
     const loadProfile = async (userId: string | undefined) => {
       if (!userId) { setUserRole('customer'); return; }
