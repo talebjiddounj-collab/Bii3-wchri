@@ -19,6 +19,9 @@ export default function App() {
   const [selectedProduct, setSelectedProduct] = useState<ProductListing | null>(null);
   const [notice, setNotice] = useState('');
   const [sellerSent, setSellerSent] = useState(false);
+  const [sellerIntent, setSellerIntent] = useState(false);
+  const [sellerPhone, setSellerPhone] = useState('');
+  const [publicStores, setPublicStores] = useState<any[]>([]);
   const [sellerStoreName, setSellerStoreName] = useState('');
   const [sellerCity, setSellerCity] = useState('');
   const [sellerDescription, setSellerDescription] = useState('');
@@ -54,6 +57,10 @@ export default function App() {
     }
 
     let active = true;
+    supabase.from('stores').select('id,name,city,description,logo_url').eq('status', 'active').order('created_at', { ascending: false }).then(({ data, error }) => {
+      if (!active || error) return;
+      setPublicStores(data ?? []);
+    });
     supabase.from('products').select('id,store_id,title,price_mru,city,condition,image_urls,categories(name_ar)').eq('status', 'active').then(({ data, error }) => {
       if (!active || error) return;
       const live = (data ?? []).map((p: any, index: number) => ({ id: 100000 + index, db_id: p.id, store_id: p.store_id, title: p.title, category: p.categories?.name_ar ?? 'منتجات متنوعة', price: Number(p.price_mru), city: p.city, condition: p.condition === 'new' ? 'جديد' : p.condition === 'used' ? 'مستعمل' : 'مجدد', image: p.image_urls?.[0] || 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=900&q=80' }));
@@ -118,7 +125,8 @@ export default function App() {
         });
         if (error) throw error;
         if (data.session) {
-          setPanel(null);
+          setPanel(sellerIntent ? 'seller' : null);
+          setSellerIntent(false);
           showNotice('تم إنشاء الحساب وتسجيل الدخول بنجاح.');
         } else {
           showNotice('تم إنشاء الحساب. افحص بريدك الإلكتروني لتأكيده ثم سجّل الدخول.');
@@ -130,7 +138,8 @@ export default function App() {
           password: authPassword,
         });
         if (error) throw error;
-        setPanel(null);
+        setPanel(sellerIntent ? 'seller' : null);
+        setSellerIntent(false);
         showNotice('تم تسجيل الدخول بنجاح.');
       }
     } catch (error) {
@@ -192,18 +201,46 @@ export default function App() {
   };
 
   const submitSellerApplication = async () => {
-    if (!supabase || !userEmail) { showNotice('سجّل الدخول أولًا لإرسال طلب البائع.'); setPanel('account'); return; }
+    if (!supabase) { showNotice('خدمة الحسابات غير متاحة حاليًا.'); return; }
     if (!sellerStoreName.trim() || !sellerCity || !sellerDescription.trim()) { showNotice('أكمل اسم المتجر والمدينة والوصف.'); return; }
     setAdminBusy(true);
     try {
-      const { data: authData } = await supabase.auth.getUser();
-      if (!authData.user) throw new Error('يرجى تسجيل الدخول أولًا.');
-      const { error } = await supabase.from('seller_applications').insert({ user_id: authData.user.id, store_name: sellerStoreName.trim(), city: sellerCity, description: sellerDescription.trim() });
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      if (!authData.user) {
+        setSellerIntent(true);
+        setPanel('account');
+        showNotice('أنشئ حسابًا عاديًا أو سجّل الدخول أولًا، وسنعيدك إلى طلب البائع تلقائيًا.');
+        return;
+      }
+      if (userRole !== 'customer') {
+        showNotice(userRole === 'store_admin' ? 'حسابك بائع معتمد بالفعل. افتح لوحة متجرك.' : 'لا يمكن إرسال طلب بائع من هذا الحساب.');
+        return;
+      }
+      const { data: existing, error: existingError } = await supabase.from('seller_applications').select('id').eq('user_id', authData.user.id).eq('status', 'pending').maybeSingle();
+      if (existingError) throw existingError;
+      if (existing) {
+        setSellerSent(true);
+        showNotice('لديك طلب انضمام قيد المراجعة بالفعل.');
+        return;
+      }
+      if (sellerPhone.trim()) {
+        const { error: phoneError } = await supabase.from('profiles').update({ phone: sellerPhone.trim() }).eq('id', authData.user.id);
+        if (phoneError) throw phoneError;
+      }
+      const { error } = await supabase.from('seller_applications').insert({
+        user_id: authData.user.id,
+        store_name: sellerStoreName.trim(),
+        city: sellerCity,
+        description: sellerDescription.trim(),
+      });
       if (error) throw error;
       setSellerSent(true);
       showNotice('تم إرسال طلبك إلى إدارة المنصة بنجاح.');
-    } catch (error) { showNotice(error instanceof Error ? error.message : 'تعذر إرسال الطلب.'); }
-    finally { setAdminBusy(false); }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'تعذر إرسال الطلب.';
+      showNotice(message.includes('seller_applications_one_pending_per_user') ? 'لديك طلب انضمام قيد المراجعة بالفعل.' : message);
+    } finally { setAdminBusy(false); }
   };
 
   const loadAdminOverview = async () => {
@@ -332,7 +369,7 @@ export default function App() {
           <nav className="desktop-nav" aria-label="التنقل الرئيسي">
             {['الرئيسية', 'الأقسام', 'المتاجر', 'كيف نعمل'].map((item) => <button key={item} className={activeNav === item ? 'nav-link active' : 'nav-link'} onClick={() => navAction(item)}>{item}</button>)}
           </nav>
-          <div className="header-actions"><button className="icon-button" aria-label="الإشعارات" onClick={() => setPanel('notifications')}><Bell size={19}/></button><button className="account-button" onClick={() => setPanel('account')}><UserRound size={17}/> حسابي</button><button className="sell-button" onClick={() => { setSellerSent(false); setPanel('seller'); }}><Plus size={18}/> أضف إعلانك</button></div>
+          <div className="header-actions"><button className="icon-button" aria-label="الإشعارات" onClick={() => setPanel('notifications')}><Bell size={19}/></button><button className="account-button" onClick={() => setPanel('account')}><UserRound size={17}/> حسابي</button><button className="sell-button" onClick={() => { setSellerSent(false); setSellerIntent(true); setPanel('seller'); }}><Plus size={18}/> أضف إعلانك</button></div>
           <button className="mobile-menu" aria-label="فتح الحساب" onClick={() => setPanel('account')}><Menu/></button>
         </div>
       </header>
@@ -343,7 +380,7 @@ export default function App() {
           <h1>كل ما تبحث عنه،<br/><em>في مكان واحد.</em></h1>
           <p>اكتشف منتجات مميزة من بائعين في موريتانيا، أو اعرض منتجاتك للبيع بكل سهولة.</p>
           <div className="hero-search"><Search size={21}/><input value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && document.getElementById('products')?.scrollIntoView({ behavior: 'smooth' })} placeholder="ماذا تبحث عنه اليوم؟" aria-label="ابحث عن منتج"/><button onClick={() => document.getElementById('products')?.scrollIntoView({ behavior: 'smooth' })}>ابحث الآن <ArrowLeft size={17}/></button></div>
-          <div className="hero-meta"><span><ShieldCheck size={16}/> تجربة تسوق موثوقة</span><span><MapPin size={16}/> جميع مدن موريتانيا</span></div><div className="hero-meta"><button className="sell-button large" onClick={() => setPanel('account')}>الدخول كمستخدم عادي</button><button className="outline-button" onClick={() => { setSellerSent(false); setPanel('seller'); }}>الانضمام كبائع</button></div>
+          <div className="hero-meta"><span><ShieldCheck size={16}/> تجربة تسوق موثوقة</span><span><MapPin size={16}/> جميع مدن موريتانيا</span></div><div className="hero-meta"><button className="sell-button large" onClick={() => setPanel('account')}>الدخول كمستخدم عادي</button><button className="outline-button" onClick={() => { setSellerSent(false); setSellerIntent(true); setPanel('seller'); }}>الانضمام كبائع</button></div>
         </div><div className="hero-art"><div className="hero-image-wrap"><img src="https://images.unsplash.com/photo-1441986300917-64674bd600d8?w=1200&q=90" alt="متجر عصري"/></div><div className="floating-card floating-top"><span className="floating-icon"><Store size={19}/></span><span><b>متاجر محلية</b><small>اكتشف بائعين بالقرب منك</small></span></div><div className="floating-card floating-bottom"><span className="rating-stars">★ ★ ★ ★ ★</span><b>تسوّق بثقة</b><small>تجربة أسهل للجميع</small></div><div className="hero-orbit"/></div></div></section>
 
         <section className="trust-row"><div className="container trust-grid"><div><span className="trust-icon"><ShieldCheck/></span><span><b>تسوّق بثقة</b><small>متابعة واضحة للطلبات</small></span></div><div><span className="trust-icon"><Store/></span><span><b>بائعون معتمدون</b><small>متاجر بعد مراجعة الطلب</small></span></div><div><span className="trust-icon"><MapPin/></span><span><b>من كل موريتانيا</b><small>منتجات من مدن متعددة</small></span></div></div></section>
@@ -358,7 +395,7 @@ export default function App() {
           {visibleProducts.length > 8 && <div className="center-action"><button className="outline-button" onClick={() => setShowAll(!showAll)}>{showAll ? 'عرض أقل' : 'عرض المزيد'} <ChevronDown size={16}/></button></div>}
         </div></section>
 
-        <section className="seller-banner container"><div className="seller-copy"><span className="section-kicker">لديك ما تريد بيعه؟</span><h2>حوّل منتجاتك إلى فرص جديدة.</h2><p>قدّم طلب الانضمام كبائع، وبعد الموافقة يمكنك إنشاء متجرك وإدارة منتجاتك وطلباتك.</p><button className="sell-button large" onClick={() => { setSellerSent(false); setPanel('seller'); }}><Plus size={18}/> ابدأ البيع معنا</button></div><div className="seller-visual"><div className="seller-circle"><Store size={74}/></div><span className="seller-spark">✦</span></div></section>
+        <section className="seller-banner container"><div className="seller-copy"><span className="section-kicker">لديك ما تريد بيعه؟</span><h2>حوّل منتجاتك إلى فرص جديدة.</h2><p>قدّم طلب الانضمام كبائع، وبعد الموافقة يمكنك إنشاء متجرك وإدارة منتجاتك وطلباتك.</p><button className="sell-button large" onClick={() => { setSellerSent(false); setSellerIntent(true); setPanel('seller'); }}><Plus size={18}/> ابدأ البيع معنا</button></div><div className="seller-visual"><div className="seller-circle"><Store size={74}/></div><span className="seller-spark">✦</span></div></section>
       </main>
 
       <footer className="footer"><div className="container footer-inner"><div className="brand footer-brand"><span className="brand-mark"><ShoppingBag size={22}/></span><span><strong>بيع وشري</strong><small>Bii3 w Chri</small></span></div><p>بيع بسهولة، واشترِ بثقة.</p><span>© 2026 بيع وشري. جميع الحقوق محفوظة.</span></div></footer>
@@ -397,10 +434,10 @@ export default function App() {
           <button className="modal-secondary" onClick={loadSellerDashboard}>تحديث لوحة المتجر</button>
         </>}
         {panel === 'notifications' && <><span className="modal-icon"><Bell/></span><h2>الإشعارات</h2><div className="modal-empty"><Bell size={25}/><b>لا توجد إشعارات حتى الآن</b><span>ستظهر هنا تحديثات طلباتك ورسائل المتجر.</span></div></>}
-        {panel === 'seller' && <>{sellerSent ? <><span className="modal-icon success"><CheckCircle2/></span><h2>تم إرسال طلب الانضمام كبائع</h2><p>تم حفظ طلبك. لإتمام إجراءات الانضمام، راسل إدارة بيع وشري عبر واتساب على الرقم <b dir="ltr">+222 44 24 68 48</b>، ثم ادفع رسوم الاشتراك البالغة <b>${SELLER_JOIN_FEE}</b>. بعد التواصل وإتمام الدفع ستراجع الإدارة طلبك وتوافق عليه أو ترفضه. لن تُفعّل صلاحية البيع قبل موافقة المدير.</p><a className="modal-primary" href={`https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent('السلام عليكم، أرسلت طلب الانضمام كبائع في منصة بيع وشري، وأريد إتمام إجراءات الاشتراك.')}`} target="_blank" rel="noopener noreferrer">مراسلة الإدارة عبر واتساب</a><button className="modal-secondary" onClick={() => setPanel(null)}>حسنًا</button></> : <><span className="modal-icon"><Store/></span><h2>طلب الانضمام كبائع</h2><p>يمكنك التسوق كمستخدم عادي دون موافقة الإدارة. إذا أردت فتح متجر، أرسل طلب الانضمام؛ رسوم الاشتراك ${SELLER_JOIN_FEE}، وتُستكمل الإجراءات عبر واتساب الإدارة <b dir="ltr">+222 44 24 68 48</b>.</p><label>اسم المتجر<input className="modal-input" placeholder="اكتب اسم متجرك" value={sellerStoreName} onChange={(event) => setSellerStoreName(event.target.value)}/></label><label>المدينة<select className="modal-input" value={sellerCity} onChange={(event) => setSellerCity(event.target.value)}><option value="" disabled>اختر المدينة</option><option>نواكشوط</option><option>نواذيبو</option><option>أطار</option><option>كيفه</option><option>العيون</option><option>مدينة أخرى</option></select></label><label>نوع المنتجات ووصف المتجر<textarea className="modal-input" rows={3} placeholder="اكتب نوع المنتجات التي ستبيعها ووصفًا مختصرًا للمتجر" value={sellerDescription} onChange={(event) => setSellerDescription(event.target.value)}/></label><button className="modal-primary" disabled={adminBusy} onClick={submitSellerApplication}>{adminBusy ? 'جارٍ إرسال الطلب...' : 'إرسال طلب الانضمام'}</button><small className="demo-note">سيُحفظ الطلب في قاعدة البيانات ولن تُمنح صلاحية البائع إلا بعد موافقة المدير العام.</small></>}</>}
+        {panel === 'seller' && <>{sellerSent ? <><span className="modal-icon success"><CheckCircle2/></span><h2>تم إرسال طلب الانضمام كبائع</h2><p>تم حفظ طلبك. لإتمام إجراءات الانضمام، راسل إدارة بيع وشري عبر واتساب على الرقم <b dir="ltr">+222 44 24 68 48</b>، ثم ادفع رسوم الاشتراك البالغة <b>{SELLER_JOIN_FEE}</b>. بعد التواصل وإتمام الدفع ستراجع الإدارة طلبك وتوافق عليه أو ترفضه. لن تُفعّل صلاحية البيع قبل موافقة المدير.</p><a className="modal-primary" href={`https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent('السلام عليكم، أرسلت طلب الانضمام كبائع في منصة بيع وشري، وأريد إتمام إجراءات الاشتراك.')}`} target="_blank" rel="noopener noreferrer">مراسلة الإدارة عبر واتساب</a><button className="modal-secondary" onClick={() => setPanel(null)}>حسنًا</button></> : <><span className="modal-icon"><Store/></span><h2>طلب الانضمام كبائع</h2><p>يمكنك التسوق كمستخدم عادي دون موافقة الإدارة. إذا أردت فتح متجر، أرسل طلب الانضمام؛ رسوم الاشتراك {SELLER_JOIN_FEE}، وتُستكمل الإجراءات عبر واتساب الإدارة <b dir="ltr">+222 44 24 68 48</b>.</p><label>اسم المتجر<input className="modal-input" placeholder="اكتب اسم متجرك" value={sellerStoreName} onChange={(event) => setSellerStoreName(event.target.value)}/></label><label>رقم الهاتف (اختياري)<input className="modal-input" type="tel" dir="ltr" placeholder="+222..." value={sellerPhone} onChange={(event) => setSellerPhone(event.target.value)}/></label><label>المدينة<select className="modal-input" value={sellerCity} onChange={(event) => setSellerCity(event.target.value)}><option value="" disabled>اختر المدينة</option><option>نواكشوط</option><option>نواذيبو</option><option>أطار</option><option>كيفه</option><option>العيون</option><option>مدينة أخرى</option></select></label><label>نوع المنتجات ووصف المتجر<textarea className="modal-input" rows={3} placeholder="اكتب نوع المنتجات التي ستبيعها ووصفًا مختصرًا للمتجر" value={sellerDescription} onChange={(event) => setSellerDescription(event.target.value)}/></label><button className="modal-primary" disabled={adminBusy} onClick={submitSellerApplication}>{adminBusy ? 'جارٍ إرسال الطلب...' : 'إرسال طلب الانضمام'}</button><small className="demo-note">سيُحفظ الطلب في قاعدة البيانات ولن تُمنح صلاحية البائع إلا بعد موافقة المدير العام.</small></>}</>}
         {panel === 'favorites' && <><span className="modal-icon"><Heart/></span><h2>منتجاتك المفضلة</h2>{favorites.length ? <div className="favorite-list">{products.filter((p) => favorites.includes(p.id)).map((p) => <button key={p.id} onClick={() => openProduct(p)}><img src={p.image} alt=""/><span><b>{p.title}</b><small>{formatPrice(p.price)}</small></span></button>)}</div> : <div className="modal-empty"><Heart size={25}/><b>لم تضف منتجات للمفضلة بعد</b><span>اضغط على القلب في أي منتج لحفظه هنا.</span></div>}</>}
         {panel === 'product' && selectedProduct && <><div className="detail-image"><img src={selectedProduct.image} alt={selectedProduct.title}/></div><span className="product-category">{selectedProduct.category}</span><h2>{selectedProduct.title}</h2><strong className="detail-price">{formatPrice(selectedProduct.price)}</strong><p><MapPin size={15}/> {selectedProduct.city} · {selectedProduct.condition}</p><button className="modal-primary" disabled={adminBusy} onClick={() => handlePurchase(selectedProduct)}>طلب شراء</button><button className="modal-secondary" onClick={() => toggleFavorite(selectedProduct.id)}>{favorites.includes(selectedProduct.id) ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}</button><small className="demo-note">{selectedProduct.db_id ? "منتج منشور من متجر معتمد؛ يمكنك إرسال طلب شراء حقيقي." : "هذا منتج تجريبي للعرض فقط، ولا يمكن شراؤه."}</small></>}
-        {panel === 'stores' && <><span className="modal-icon"><Store/></span><h2>المتاجر</h2><div className="modal-empty"><Store size={25}/><b>قائمة المتاجر ستظهر هنا</b><span>سيتم عرض المتاجر المعتمدة بعد ربط قاعدة البيانات.</span></div></>}
+        {panel === 'stores' && <><span className="modal-icon"><Store/></span><h2>المتاجر المعتمدة</h2>{publicStores.length ? <div className="admin-applications">{publicStores.map((store) => <article className="admin-application" key={store.id}><b>{store.name}</b><span>{store.city}</span><p>{store.description || 'متجر معتمد على منصة بيع وشري.'}</p></article>)}</div> : <div className="modal-empty"><Store size={25}/><b>لا توجد متاجر معتمدة منشورة بعد</b><span>ستظهر المتاجر هنا بعد موافقة الإدارة على طلبات البائعين.</span></div>}</>}
         {panel === 'how' && <><span className="modal-icon"><ShieldCheck/></span><h2>كيف تعمل بيع وشري؟</h2><ol className="how-list"><li>تصفّح المنتجات وابحث عمّا تحتاجه.</li><li>افتح المنتج وتعرّف على سعره ومدينته.</li><li>أنشئ حسابًا لمتابعة مشترياتك.</li><li>إذا أردت البيع، قدّم طلب انضمام وانتظر موافقة الإدارة.</li></ol><button className="modal-primary" onClick={() => setPanel(null)}>فهمت</button></>}
       </section></div>}
     </div>
