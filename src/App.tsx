@@ -75,13 +75,15 @@ export default function App() {
       return;
     }
 
+    const authClient = supabase;
+    if (!authClient) return;
     let active = true;
     const handledRecoveryLinks = new Set<string>();
     let appUrlListener: { remove: () => Promise<void> } | undefined;
     const handleNativeRecoveryLink = async (url: string) => {
       if (!url.startsWith('mr.bii3wchri.app://auth/reset') || handledRecoveryLinks.has(url)) return;
       handledRecoveryLinks.add(url);
-      const { error } = await supabase.auth.exchangeCodeForSession(url);
+      const { error } = await authClient.auth.exchangeCodeForSession(url);
       if (!active) return;
       if (error) {
         showNotice('تعذر التحقق من رابط الاستعادة. اطلب رابطًا جديدًا ثم افتحه من الرسالة.');
