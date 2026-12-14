@@ -60,6 +60,24 @@ jobs:
             npm ci --no-audit --no-fund
           fi
 
+      - name: Verify Supabase public API connectivity
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const source = readFileSync('src/lib/supabase.ts', 'utf8');
+          const url = source.match(/VITE_SUPABASE_URL \\|\\| '([^']+)'/)?.[1];
+          const key = source.match(/'(sb_publishable_[^']+)'/)?.[1];
+          if (!url || !key) throw new Error('Supabase public URL or publishable key is missing.');
+          const response = await fetch(`${url}/rest/v1/categories?select=id&limit=1`, {
+            headers: { apikey: key, Authorization: `Bearer ${key}` },
+          });
+          if (!response.ok) {
+            const detail = await response.text();
+            throw new Error(`Supabase Data API check failed (${response.status}): ${detail.slice(0, 300)}`);
+          }
+          console.log('Supabase Data API is reachable and the public categories read policy accepted the publishable key.');
+          NODE
+
       - name: Build web application
         run: npm run build
 
