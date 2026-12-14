@@ -65,7 +65,7 @@ jobs:
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';
           const source = readFileSync('src/lib/supabase.ts', 'utf8');
-          const url = source.match(/VITE_SUPABASE_URL \\|\\| '([^']+)'/)?.[1];
+          const url = source.match(/VITE_SUPABASE_URL\\s*\\|\\|\\s*'([^']+)'/)?.[1];
           const key = source.match(/'(sb_publishable_[^']+)'/)?.[1];
           if (!url || !key) throw new Error('Supabase public URL or publishable key is missing.');
           const response = await fetch(`${url}/rest/v1/categories?select=id&limit=1`, {
