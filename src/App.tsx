@@ -217,6 +217,15 @@ export default function App() {
     setAdminUsers(users.data ?? []); setAdminStores(stores.data ?? []); setAdminOrders(orders.data ?? []);
   };
 
+  const updateAdminOrderStatus = async (orderId: string, status: 'accepted' | 'rejected') => {
+    if (!supabase || userRole !== 'platform_admin') return;
+    setAdminBusy(true);
+    const { error } = await supabase.from('orders').update({ status }).eq('id', orderId);
+    setAdminBusy(false);
+    if (error) showNotice('تعذر تحديث الطلب: ' + error.message);
+    else { showNotice(status === 'accepted' ? 'تم قبول طلب الشراء.' : 'تم رفض طلب الشراء.'); await loadAdminOverview(); }
+  };
+
   const loadSellerDashboard = async () => {
     if (!supabase || userRole !== 'store_admin') return;
     setAdminBusy(true);
@@ -371,7 +380,7 @@ export default function App() {
             <h3>المتاجر ({adminStores.length})</h3>
             {adminStores.map((s) => <article className="admin-application" key={s.id}><b>{s.name}</b><span>{s.city} · {s.status}</span></article>)}
             <h3>الطلبات ({adminOrders.length})</h3>
-            {adminOrders.map((o) => <article className="admin-application" key={o.id}><b>{formatPrice(Number(o.total_mru || 0))}</b><span>{o.status} · {new Date(o.created_at).toLocaleDateString('ar-MR')}</span><small>رقم الطلب: {o.id}</small></article>)}
+            {adminOrders.map((o) => <article className="admin-application" key={o.id}><b>{formatPrice(Number(o.total_mru || 0))}</b><span>{o.status} · {new Date(o.created_at).toLocaleDateString('ar-MR')}</span><small>رقم الطلب: {o.id}</small>{o.status === 'pending' && <div className="admin-actions"><button disabled={adminBusy} onClick={() => updateAdminOrderStatus(o.id, 'accepted')}>قبول طلب الشراء</button><button disabled={adminBusy} onClick={() => updateAdminOrderStatus(o.id, 'rejected')}>رفض طلب الشراء</button></div>}</article>)}
           </div></>}
         {panel === 'seller-dashboard' && userRole === 'store_admin' && <>
           <span className="modal-icon"><Store/></span><h2>إدارة متجري</h2>
