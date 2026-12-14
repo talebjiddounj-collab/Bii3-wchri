@@ -83,10 +83,38 @@ export default function App() {
     const handleNativeRecoveryLink = async (url: string) => {
       if (!url.startsWith('mr.bii3wchri.app://auth/reset') || handledRecoveryLinks.has(url)) return;
       handledRecoveryLinks.add(url);
-      const { error } = await authClient.auth.exchangeCodeForSession(url);
+      let recoveryError: { message: string } | null = null;
+      try {
+        const parsedUrl = new URL(url);
+        const query = parsedUrl.searchParams;
+        const hash = new URLSearchParams(parsedUrl.hash.replace(/^#/, ''));
+        const linkError = query.get('error_description') || hash.get('error_description');
+        if (linkError) {
+          recoveryError = { message: linkError };
+        } else {
+          const code = query.get('code') || hash.get('code');
+          const tokenHash = query.get('token_hash') || hash.get('token_hash');
+          const accessToken = query.get('access_token') || hash.get('access_token');
+          const refreshToken = query.get('refresh_token') || hash.get('refresh_token');
+          if (code) {
+            const { error } = await authClient.auth.exchangeCodeForSession(code);
+            recoveryError = error;
+          } else if (tokenHash) {
+            const { error } = await authClient.auth.verifyOtp({ token_hash: tokenHash, type: 'recovery' });
+            recoveryError = error;
+          } else if (accessToken && refreshToken) {
+            const { error } = await authClient.auth.setSession({ access_token: accessToken, refresh_token: refreshToken });
+            recoveryError = error;
+          } else {
+            recoveryError = { message: 'رابط الاستعادة لا يحتوي على رمز صالح.' };
+          }
+        }
+      } catch (error) {
+        recoveryError = { message: error instanceof Error ? error.message : 'تعذر قراءة رابط الاستعادة.' };
+      }
       if (!active) return;
-      if (error) {
-        showNotice('تعذر التحقق من رابط الاستعادة. اطلب رابطًا جديدًا ثم افتحه من الرسالة.');
+      if (recoveryError) {
+        showNotice('تعذر التحقق من رابط الاستعادة. اطلب رسالة جديدة وافتح أحدث رابط فيها.');
         return;
       }
       setAuthMode('recovery');
