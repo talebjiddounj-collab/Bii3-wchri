@@ -4,6 +4,7 @@ import { categories, products, type Product } from './data';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 
 const formatPrice = (value: number) => new Intl.NumberFormat('ar-MR').format(value) + ' أوقية';
+type ProductListing = Product & { db_id?: string; store_id?: string };
 type Panel = 'account' | 'notifications' | 'seller' | 'seller-dashboard' | 'favorites' | 'product' | 'stores' | 'how' | 'admin' | null;
 
 export default function App() {
@@ -13,7 +14,7 @@ export default function App() {
   const [activeNav, setActiveNav] = useState('الرئيسية');
   const [showAll, setShowAll] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [selectedProduct, setSelectedProduct] = useState<ProductListing | null>(null);
   const [notice, setNotice] = useState('');
   const [sellerSent, setSellerSent] = useState(false);
   const [sellerStoreName, setSellerStoreName] = useState('');
@@ -41,6 +42,8 @@ export default function App() {
   const [newProductCity, setNewProductCity] = useState('');
   const [newProductStock, setNewProductStock] = useState('1');
   const [newProductDescription, setNewProductDescription] = useState('');
+  const [newProductImageUrl, setNewProductImageUrl] = useState('');
+  const [dbProducts, setDbProducts] = useState<ProductListing[]>([]);
 
   useEffect(() => {
     if (!supabase) {
@@ -49,6 +52,11 @@ export default function App() {
     }
 
     let active = true;
+    supabase.from('products').select('id,store_id,title,price_mru,city,condition,image_urls,categories(name_ar)').eq('status', 'active').then(({ data, error }) => {
+      if (!active || error) return;
+      const live = (data ?? []).map((p: any, index: number) => ({ id: 100000 + index, db_id: p.id, store_id: p.store_id, title: p.title, category: p.categories?.name_ar ?? 'منتجات متنوعة', price: Number(p.price_mru), city: p.city, condition: p.condition === 'new' ? 'جديد' : p.condition === 'used' ? 'مستعمل' : 'مجدد', image: p.image_urls?.[0] || 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=900&q=80' }));
+      setDbProducts(live);
+    });
     supabase.from('categories').select('id').limit(1)
       .then(({ error }) => {
         if (!active) return;
@@ -235,9 +243,9 @@ export default function App() {
     if (newProductTitle.trim().length < 2 || !Number.isFinite(price) || price <= 0 || !newProductCity || !Number.isInteger(stock) || stock < 0) { showNotice('أدخل اسم المنتج والسعر والمدينة والكمية بشكل صحيح.'); return; }
     setAdminBusy(true);
     try {
-      const { error } = await supabase.from('products').insert({ store_id: sellerStore.id, title: newProductTitle.trim(), description: newProductDescription.trim(), price_mru: price, stock_quantity: stock, city: newProductCity, status: 'active' });
+      const { error } = await supabase.from('products').insert({ store_id: sellerStore.id, title: newProductTitle.trim(), description: newProductDescription.trim(), price_mru: price, stock_quantity: stock, city: newProductCity, image_urls: newProductImageUrl.trim() ? [newProductImageUrl.trim()] : [], status: 'active' });
       if (error) throw error;
-      setNewProductTitle(''); setNewProductPrice(''); setNewProductStock('1'); setNewProductDescription('');
+      setNewProductTitle(''); setNewProductPrice(''); setNewProductStock('1'); setNewProductDescription(''); setNewProductImageUrl('');
       showNotice('تم نشر المنتج في قاعدة البيانات بنجاح.'); await loadSellerDashboard();
     } catch (error) { showNotice(error instanceof Error ? error.message : 'تعذر إضافة المنتج.'); setAdminBusy(false); }
   };
@@ -274,6 +282,18 @@ export default function App() {
     finally { setAdminBusy(false); }
   };
 
+  const handlePurchase = async (product: ProductListing) => {
+    if (!product.db_id || !product.store_id) { showNotice('هذا الإعلان تجريبي، والشراء متاح للمنتجات المنشورة من المتاجر المعتمدة فقط.'); return; }
+    if (!supabase || !userEmail) { showNotice('سجّل الدخول بحساب مشتري أولًا لإتمام الطلب.'); setPanel('account'); return; }
+    if (userRole !== 'customer') { showNotice('الشراء متاح من حساب المشتري فقط.'); return; }
+    setAdminBusy(true);
+    try {
+      const { data, error } = await supabase.rpc('place_order', { p_store_id: product.store_id, p_items: [{ product_id: product.db_id, quantity: 1 }], p_address_id: null, p_buyer_note: null });
+      if (error) throw error;
+      setPanel(null); showNotice('تم إرسال طلب الشراء إلى المتجر بنجاح. رقم الطلب: ' + data);
+    } catch (error) { showNotice(error instanceof Error ? error.message : 'تعذر إرسال طلب الشراء.'); }
+    finally { setAdminBusy(false); }
+  };
   const handleSignOut = async () => {
     if (!supabase) return;
     const { error } = await supabase.auth.signOut();
@@ -284,14 +304,14 @@ export default function App() {
     }
   };
 
-  const visibleProducts = useMemo(() => products.filter((product) => {
+  const visibleProducts = useMemo(() => [...products, ...dbProducts].filter((product) => {
     const matchesCategory = activeCategory === 'الكل' || product.category === activeCategory;
     const matchesQuery = (product.title + ' ' + product.city + ' ' + product.category).toLowerCase().includes(query.trim().toLowerCase());
     return matchesCategory && matchesQuery;
-  }), [activeCategory, query]);
+  }), [activeCategory, query, dbProducts]);
 
   const toggleFavorite = (id: number) => setFavorites((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
-  const openProduct = (product: Product) => { setSelectedProduct(product); setPanel('product'); };
+  const openProduct = (product: ProductListing) => { setSelectedProduct(product); setPanel('product'); };
   const showNotice = (message: string) => { setNotice(message); window.setTimeout(() => setNotice(''), 3200); };
   const goHome = () => { setPanel(null); setActiveNav('الرئيسية'); setActiveCategory('الكل'); setQuery(''); window.scrollTo({ top: 0, behavior: 'smooth' }); };
   const navAction = (item: string) => {
@@ -366,6 +386,7 @@ export default function App() {
             <label>المدينة<input className="modal-input" value={newProductCity} onChange={(e) => setNewProductCity(e.target.value)} placeholder="مثال: نواكشوط"/></label>
             <label>الكمية المتوفرة<input className="modal-input" type="number" min="0" value={newProductStock} onChange={(e) => setNewProductStock(e.target.value)}/></label>
             <label>وصف المنتج<textarea className="modal-input" rows={2} value={newProductDescription} onChange={(e) => setNewProductDescription(e.target.value)} placeholder="تفاصيل المنتج"/></label>
+            <label>رابط صورة المنتج (اختياري)<input className="modal-input" type="url" value={newProductImageUrl} onChange={(e) => setNewProductImageUrl(e.target.value)} placeholder="https://..."/></label>
             <button className="modal-primary" disabled={adminBusy || !sellerStore} onClick={submitNewProduct}>نشر المنتج</button>
           </div>
           <h3>منتجات متجري ({sellerProducts.length})</h3>
@@ -377,7 +398,7 @@ export default function App() {
         {panel === 'notifications' && <><span className="modal-icon"><Bell/></span><h2>الإشعارات</h2><div className="modal-empty"><Bell size={25}/><b>لا توجد إشعارات حتى الآن</b><span>ستظهر هنا تحديثات طلباتك ورسائل المتجر.</span></div></>}
         {panel === 'seller' && <>{sellerSent ? <><span className="modal-icon success"><CheckCircle2/></span><h2>تم إرسال طلب الانضمام</h2><p>تم حفظ طلبك في قاعدة البيانات. ستتمكن من متابعة النتيجة بعد مراجعته من إدارة المنصة.</p><button className="modal-primary" onClick={() => setPanel(null)}>حسنًا</button></> : <><span className="modal-icon"><Store/></span><h2>طلب الانضمام كبائع</h2><p>كل حساب يبدأ كمشتري. أرسل بيانات متجرك ليراجعها مدير المنصة.</p><label>اسم المتجر<input className="modal-input" placeholder="اكتب اسم متجرك" value={sellerStoreName} onChange={(event) => setSellerStoreName(event.target.value)}/></label><label>المدينة<select className="modal-input" value={sellerCity} onChange={(event) => setSellerCity(event.target.value)}><option value="" disabled>اختر المدينة</option><option>نواكشوط</option><option>نواذيبو</option><option>أطار</option><option>كيفه</option><option>العيون</option><option>مدينة أخرى</option></select></label><label>وصف مختصر للمتجر<textarea className="modal-input" rows={3} placeholder="ما المنتجات التي ستبيعها؟" value={sellerDescription} onChange={(event) => setSellerDescription(event.target.value)}/></label><button className="modal-primary" disabled={adminBusy} onClick={submitSellerApplication}>{adminBusy ? 'جارٍ إرسال الطلب...' : 'إرسال طلب الانضمام'}</button><small className="demo-note">سيُحفظ الطلب في قاعدة البيانات ولن تُمنح صلاحية البائع إلا بعد موافقة المدير العام.</small></>}</>}
         {panel === 'favorites' && <><span className="modal-icon"><Heart/></span><h2>منتجاتك المفضلة</h2>{favorites.length ? <div className="favorite-list">{products.filter((p) => favorites.includes(p.id)).map((p) => <button key={p.id} onClick={() => openProduct(p)}><img src={p.image} alt=""/><span><b>{p.title}</b><small>{formatPrice(p.price)}</small></span></button>)}</div> : <div className="modal-empty"><Heart size={25}/><b>لم تضف منتجات للمفضلة بعد</b><span>اضغط على القلب في أي منتج لحفظه هنا.</span></div>}</>}
-        {panel === 'product' && selectedProduct && <><div className="detail-image"><img src={selectedProduct.image} alt={selectedProduct.title}/></div><span className="product-category">{selectedProduct.category}</span><h2>{selectedProduct.title}</h2><strong className="detail-price">{formatPrice(selectedProduct.price)}</strong><p><MapPin size={15}/> {selectedProduct.city} · {selectedProduct.condition}</p><button className="modal-primary" onClick={() => showNotice('هذا المنتج من بيانات العرض التجريبية، وليس إعلانًا منشورًا من متجر معتمد بعد. ستتاح الطلبات عند عرض منتجات المتاجر الحقيقية.')}>طلب شراء</button><button className="modal-secondary" onClick={() => toggleFavorite(selectedProduct.id)}>{favorites.includes(selectedProduct.id) ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}</button><small className="demo-note">تفاصيل تجريبية؛ لا يوجد بائع أو طلب شراء حقيقي مرتبط بعد.</small></>}
+        {panel === 'product' && selectedProduct && <><div className="detail-image"><img src={selectedProduct.image} alt={selectedProduct.title}/></div><span className="product-category">{selectedProduct.category}</span><h2>{selectedProduct.title}</h2><strong className="detail-price">{formatPrice(selectedProduct.price)}</strong><p><MapPin size={15}/> {selectedProduct.city} · {selectedProduct.condition}</p><button className="modal-primary" disabled={adminBusy} onClick={() => handlePurchase(selectedProduct)}>طلب شراء</button><button className="modal-secondary" onClick={() => toggleFavorite(selectedProduct.id)}>{favorites.includes(selectedProduct.id) ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}</button><small className="demo-note">تفاصيل تجريبية؛ لا يوجد بائع أو طلب شراء حقيقي مرتبط بعد.</small></>}
         {panel === 'stores' && <><span className="modal-icon"><Store/></span><h2>المتاجر</h2><div className="modal-empty"><Store size={25}/><b>قائمة المتاجر ستظهر هنا</b><span>سيتم عرض المتاجر المعتمدة بعد ربط قاعدة البيانات.</span></div></>}
         {panel === 'how' && <><span className="modal-icon"><ShieldCheck/></span><h2>كيف تعمل بيع وشري؟</h2><ol className="how-list"><li>تصفّح المنتجات وابحث عمّا تحتاجه.</li><li>افتح المنتج وتعرّف على سعره ومدينته.</li><li>أنشئ حسابًا لمتابعة مشترياتك.</li><li>إذا أردت البيع، قدّم طلب انضمام وانتظر موافقة الإدارة.</li></ol><button className="modal-primary" onClick={() => setPanel(null)}>فهمت</button></>}
       </section></div>}
