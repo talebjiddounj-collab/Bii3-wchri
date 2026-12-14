@@ -88,7 +88,14 @@ export default function App() {
     const loadProfile = async (userId: string | undefined) => {
       if (!userId) { setUserRole('customer'); return; }
       const { data } = await supabase!.from('profiles').select('role').eq('id', userId).maybeSingle();
-      if (active) setUserRole(data?.role ?? 'customer');
+      const role = data?.role ?? 'customer';
+      if (active) {
+        setUserRole(role);
+        if (role === 'platform_admin') setPanel('admin');
+        else if (role === 'store_admin') setPanel('seller-dashboard');
+        else if (panel === 'admin' || panel === 'seller-dashboard') setPanel(null);
+      }
+      return role;
     };
     supabase.auth.getSession().then(({ data }) => {
       if (active) setUserEmail(data.session?.user.email ?? '');
@@ -143,12 +150,17 @@ export default function App() {
           setAuthMode('login');
         }
       } else {
-        const { error } = await supabase.auth.signInWithPassword({
+        const { data: signedIn, error } = await supabase.auth.signInWithPassword({
           email: authEmail.trim(),
           password: authPassword,
         });
         if (error) throw error;
-        setPanel(sellerIntent ? 'seller' : purchaseIntent ? 'product' : null);
+        const { data: profile } = await supabase.from('profiles').select('role').eq('id', signedIn.user.id).maybeSingle();
+        const role = profile?.role ?? 'customer';
+        setUserRole(role);
+        if (role === 'platform_admin') setPanel('admin');
+        else if (role === 'store_admin') setPanel('seller-dashboard');
+        else setPanel(sellerIntent ? 'seller' : purchaseIntent ? 'product' : null);
         setSellerIntent(false);
         setPurchaseIntent(false);
         showNotice('تم تسجيل الدخول بنجاح.');
@@ -460,6 +472,15 @@ export default function App() {
     if (item === 'المتاجر') setPanel('stores');
     if (item === 'كيف نعمل') setPanel('how');
   };
+
+  useEffect(() => {
+    if (panel === 'admin' && userRole === 'platform_admin') {
+      void Promise.all([loadSellerApplications(), loadAdminOverview()]);
+    }
+    if (panel === 'seller-dashboard' && userRole === 'store_admin') {
+      void loadSellerDashboard();
+    }
+  }, [panel, userRole]);
 
   return (
     <div className="app-shell">
