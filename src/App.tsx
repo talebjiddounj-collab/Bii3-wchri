@@ -5,6 +5,8 @@ import { supabase, isSupabaseConfigured } from './lib/supabase';
 
 const ADMIN_WHATSAPP = '22244246848';
 const SELLER_JOIN_FEE = '500 أوقية جديدة';
+// Phone accounts use a deterministic internal email alias so Supabase Email Auth works without SMS/Twilio.
+const phoneLoginEmail = (phone: string) => `${phone.replace(/\D/g, '')}@phone.bii3-wchri.invalid`;
 const formatPrice = (value: number) => new Intl.NumberFormat('ar-MR').format(value) + ' أوقية';
 const orderStatusText = (status: string) => (({ pending: 'بانتظار المتجر', accepted: 'تم قبول الطلب', rejected: 'تم رفض الطلب', preparing: 'قيد التجهيز', shipped: 'تم الشحن', completed: 'مكتمل', cancelled: 'ملغي' } as Record<string, string>)[status] ?? status);
 type ProductListing = Product & { db_id?: string; store_id?: string };
@@ -93,9 +95,12 @@ export default function App() {
 
     const loadProfile = async (userId: string | undefined) => {
       if (!userId) { setUserRole('customer'); return; }
-      const { data } = await supabase!.from('profiles').select('role,avatar_url').eq('id', userId).maybeSingle();
+      const { data } = await supabase!.from('profiles').select('role,avatar_url,phone').eq('id', userId).maybeSingle();
       const role = data?.role ?? 'customer';
-      if (active) setProfileAvatarUrl(data?.avatar_url ?? '');
+      if (active) {
+        setProfileAvatarUrl(data?.avatar_url ?? '');
+        setUserEmail(data?.phone ?? '');
+      }
       if (active) {
         setUserRole(role);
         if (role === 'platform_admin') setPanel('admin');
@@ -151,7 +156,7 @@ export default function App() {
     try {
       if (authMode === 'signup') {
         const { data, error } = await supabase.auth.signUp({
-          phone: normalizedPhone,
+          email: phoneLoginEmail(normalizedPhone),
           password: authPassword,
           options: { data: { full_name: authName.trim(), display_name: authName.trim(), phone: normalizedPhone } },
         });
@@ -168,13 +173,13 @@ export default function App() {
           }
           setOnboardingRole(null);
         } else {
-          showNotice('لم تُنشأ جلسة دخول بعد التسجيل. يجب تعطيل تأكيد الهاتف في إعدادات Supabase حتى يعمل التسجيل دون SMS.');
+          showNotice('تم إنشاء الحساب، لكن تسجيل الدخول الفوري غير مفعّل بعد. عطّل تأكيد البريد الإلكتروني في إعدادات Supabase Auth، مع إبقاء Email Provider مفعّلًا.');
           setAuthMode('login');
         }
       } else {
         const { data: signedIn, error } = await supabase.auth.signInWithPassword(legacyEmailMode
           ? { email: authEmail.trim(), password: authPassword }
-          : { phone: normalizedPhone, password: authPassword });
+          : { email: phoneLoginEmail(normalizedPhone), password: authPassword });
         if (error) throw error;
         const { data: profile } = await supabase.from('profiles').select('role').eq('id', signedIn.user.id).maybeSingle();
         const role = profile?.role ?? 'customer';
