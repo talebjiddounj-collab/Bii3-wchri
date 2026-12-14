@@ -260,8 +260,11 @@ export default function App() {
         showNotice('اختر بيانات حسابك وأكمل بيانات متجرك في هذه الخطوة.');
         return;
       }
-      if (userRole !== 'customer') {
-        showNotice(userRole === 'store_admin' ? 'حسابك بائع معتمد بالفعل. افتح لوحة متجرك.' : 'لا يمكن إرسال طلب بائع من هذا الحساب.');
+      const { data: profile, error: profileError } = await supabase.from('profiles').select('role').eq('id', authData.user.id).maybeSingle();
+      if (profileError) throw profileError;
+      const currentRole = profile?.role ?? 'customer';
+      if (currentRole !== 'customer') {
+        showNotice(currentRole === 'store_admin' ? 'حسابك بائع معتمد بالفعل. افتح لوحة متجرك.' : 'لا يمكن إرسال طلب بائع من هذا الحساب.');
         return;
       }
       const { data: existing, error: existingError } = await supabase.from('seller_applications').select('id').eq('user_id', authData.user.id).eq('status', 'pending').maybeSingle();
@@ -475,6 +478,9 @@ export default function App() {
     if (error) showNotice(error.message);
     else {
       setPanel(null);
+      setUserRole('customer');
+      setOnboardingRole(null);
+      setSellerSent(false);
       showNotice('تم تسجيل الخروج.');
     }
   };
