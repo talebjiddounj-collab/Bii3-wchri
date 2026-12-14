@@ -44,3 +44,22 @@
 .account-role{display:flex;align-items:center;gap:9px;padding:12px;border-radius:10px;background:#eef6f0;color:#176b46;font-size:12px;font-weight:700;margin:14px 0}.admin-summary{display:flex;align-items:center;gap:12px;padding:15px;background:#eff6f1;border-radius:12px;margin:14px 0;color:#315a40}.admin-summary b{font-size:26px;color:#137a50}.admin-summary span{font-size:12px}.admin-applications{display:grid;gap:10px}.admin-application{padding:14px;border:1px solid #e1ebe4;border-radius:12px}.admin-application>b{display:block;color:#203c2c;font-size:14px}.admin-application>span{display:block;color:#829087;font-size:11px;margin-top:5px}.admin-application p{font-size:12px;color:#68776d;line-height:1.7}.admin-actions{display:flex;gap:8px}.admin-actions button{flex:1;padding:10px;border:0;border-radius:8px;background:#137a50;color:white;font-size:12px;font-weight:700}.admin-actions button+button{background:#fff0f0;color:#b74747;border:1px solid #f0dada}.admin-actions button:disabled{opacity:.5}
 
 .admin-overview,.seller-product-form{display:grid;gap:10px;margin-top:18px}.admin-overview h3,.seller-product-form h3{margin:14px 0 4px;color:#183b31}.seller-product-form{padding:14px;border:1px solid #e5ebe7;border-radius:14px;background:#fbfdfb}.admin-application small{display:block;overflow-wrap:anywhere;color:#78847e;font-size:11px;margin-top:5px}
+
+
+/* Clear first-step account type selection */
+.role-choice-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:20px 0 12px}
+.role-choice-card{min-width:0;min-height:190px;padding:18px 14px;border:1px solid #dfeae2;border-radius:15px;background:linear-gradient(180deg,#fbfefc,#f4f9f5);display:flex;flex-direction:column;align-items:flex-start;text-align:right;gap:9px;color:#263b2e;transition:border-color .2s,transform .2s,box-shadow .2s}
+.role-choice-card:hover{border-color:#83b99a;transform:translateY(-2px);box-shadow:0 10px 24px #173e2a10}
+.role-choice-icon{width:42px;height:42px;border-radius:12px;background:#e4f2e9;color:#137a50;display:grid;place-items:center;flex-shrink:0}
+.role-choice-card>b{font-size:15px;color:#183326}
+.role-choice-card>small{font-size:11px;line-height:1.7;color:#738078}
+.role-choice-action{margin-top:auto;color:#137a50;font-size:11px;font-weight:800}
+.onboarding-selected{display:flex;align-items:center;gap:11px;padding:12px;border:1px solid #dce9df;background:#f5faf6;border-radius:12px;margin:14px 0}
+.onboarding-selected>span:nth-child(2){display:grid;gap:4px;flex:1;min-width:0}
+.onboarding-selected b{font-size:12px;color:#244332}
+.onboarding-selected small{font-size:10px;color:#718078;line-height:1.5}
+.onboarding-selected>button{border:0;background:transparent;color:#137a50;font-size:11px;font-weight:800}
+.seller-onboarding-fields{padding:13px;border:1px solid #e2ece5;border-radius:13px;background:#fbfdfb;margin:14px 0}
+.seller-onboarding-fields h3{font-size:13px;color:#1d5136;margin:0 0 6px}
+.seller-fee-note{font-size:11px!important;line-height:1.8!important;color:#6f7d73!important;background:#eff7f1;padding:10px;border-radius:9px;margin:10px 0 2px!important}
+@media(max-width:480px){.role-choice-grid{gap:8px}.role-choice-card{padding:14px 10px;min-height:180px}.role-choice-card>b{font-size:13px}.role-choice-card>small{font-size:10px}.onboarding-selected{gap:8px;padding:10px}}
