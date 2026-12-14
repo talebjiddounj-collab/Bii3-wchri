@@ -243,7 +243,7 @@ export default function App() {
     if (newProductTitle.trim().length < 2 || !Number.isFinite(price) || price <= 0 || !newProductCity || !Number.isInteger(stock) || stock < 0) { showNotice('أدخل اسم المنتج والسعر والمدينة والكمية بشكل صحيح.'); return; }
     setAdminBusy(true);
     try {
-      const { error } = await supabase.from('products').insert({ store_id: sellerStore.id, title: newProductTitle.trim(), description: newProductDescription.trim(), price_mru: price, stock_quantity: stock, city: newProductCity, image_urls: newProductImageUrl.trim() ? [newProductImageUrl.trim()] : [], status: 'active' });
+      const { error } = await supabase.from('products').insert({ store_id: sellerStore.id, title: newProductTitle.trim(), description: newProductDescription.trim(), price_mru: price, stock_quantity: stock, condition: 'new', city: newProductCity, image_urls: newProductImageUrl.trim() ? [newProductImageUrl.trim()] : [], status: 'active' });
       if (error) throw error;
       setNewProductTitle(''); setNewProductPrice(''); setNewProductStock('1'); setNewProductDescription(''); setNewProductImageUrl('');
       showNotice('تم نشر المنتج في قاعدة البيانات بنجاح.'); await loadSellerDashboard();
@@ -268,16 +268,14 @@ export default function App() {
     if (!supabase || userRole !== 'platform_admin') return;
     setAdminBusy(true);
     try {
-      if (decision === 'approved') {
-        const { error: storeError } = await supabase.from('stores').insert({ owner_id: application.user_id, name: application.store_name, city: application.city, description: application.description, status: 'active' });
-        if (storeError) throw storeError;
-        const { error: roleError } = await supabase.from('profiles').update({ role: 'store_admin', account_status: 'active' }).eq('id', application.user_id);
-        if (roleError) throw roleError;
-      }
-      const { error } = await supabase.from('seller_applications').update({ status: decision, reviewed_by: (await supabase.auth.getUser()).data.user?.id, reviewed_at: new Date().toISOString() }).eq('id', application.id);
+      const { error } = await supabase.rpc('approve_seller_application', {
+        p_application_id: application.id,
+        p_approve: decision === 'approved',
+        p_admin_note: null,
+      });
       if (error) throw error;
       showNotice(decision === 'approved' ? 'تمت الموافقة وإنشاء المتجر ومنح صلاحية البائع.' : 'تم رفض طلب البائع.');
-      await loadSellerApplications();
+      await Promise.all([loadSellerApplications(), loadAdminOverview()]);
     } catch (error) { showNotice(error instanceof Error ? error.message : 'تعذرت مراجعة الطلب.'); }
     finally { setAdminBusy(false); }
   };
