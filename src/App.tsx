@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Search, MapPin, Heart, ShoppingBag, Menu, ArrowLeft, SlidersHorizontal, ShieldCheck, Store, Plus, ChevronDown, LayoutGrid, UserRound, Bell, X, Package, CheckCircle2, Shield, ClipboardList, LogOut } from 'lucide-react';
+import { App as CapacitorApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
 import { categories, products, type Product } from './data';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 
@@ -74,6 +76,35 @@ export default function App() {
     }
 
     let active = true;
+    const handledRecoveryLinks = new Set<string>();
+    let appUrlListener: { remove: () => Promise<void> } | undefined;
+    const handleNativeRecoveryLink = async (url: string) => {
+      if (!url.startsWith('mr.bii3wchri.app://auth/reset') || handledRecoveryLinks.has(url)) return;
+      handledRecoveryLinks.add(url);
+      const { error } = await supabase.auth.exchangeCodeForSession(url);
+      if (!active) return;
+      if (error) {
+        showNotice('تعذر التحقق من رابط الاستعادة. اطلب رابطًا جديدًا ثم افتحه من الرسالة.');
+        return;
+      }
+      setAuthMode('recovery');
+      setAuthPassword('');
+      setRecoveryConfirmPassword('');
+      setPanel('account');
+    };
+    if (Capacitor.isNativePlatform()) {
+      void CapacitorApp.addListener('appUrlOpen', ({ url }) => {
+        void handleNativeRecoveryLink(url);
+      }).then((listener) => {
+        if (active) appUrlListener = listener;
+        else void listener.remove();
+      }).catch(() => {
+        if (active) showNotice('تعذر تهيئة فتح روابط استعادة كلمة المرور داخل التطبيق.');
+      });
+      void CapacitorApp.getLaunchUrl().then((launch) => {
+        if (launch?.url) void handleNativeRecoveryLink(launch.url);
+      }).catch(() => undefined);
+    }
     supabase.from('stores').select('id,name,city,description,logo_url').eq('status', 'active').order('created_at', { ascending: false }).then(({ data, error }) => {
       if (!active || error) return;
       setPublicStores(data ?? []);
@@ -226,7 +257,7 @@ export default function App() {
     setAuthBusy(true);
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${window.location.origin}/`,
+        redirectTo: Capacitor.isNativePlatform() ? 'mr.bii3wchri.app://auth/reset' : `${window.location.origin}/`,
       });
       if (error) throw error;
       showNotice('إذا كان البريد مرتبطًا بحساب، فستصلك رسالة لاستعادة كلمة المرور. افحص صندوق الوارد والرسائل غير المرغوب فيها.');
@@ -250,13 +281,24 @@ export default function App() {
     }
     setAuthBusy(true);
     try {
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      if (!authData.user) throw new Error('انتهت جلسة الاستعادة. افتح رابط البريد مرة أخرى.');
+      const { data: profile, error: profileError } = await supabase.from('profiles').select('role').eq('id', authData.user.id).maybeSingle();
+      if (profileError) throw profileError;
+      if (profile?.role !== 'platform_admin') {
+        await supabase.auth.signOut();
+        throw new Error('رابط الاستعادة هذا مخصص لحساب مدير المنصة فقط.');
+      }
       const { error } = await supabase.auth.updateUser({ password: authPassword });
       if (error) throw error;
       setAuthPassword('');
       setRecoveryConfirmPassword('');
+      setUserRole('platform_admin');
       setAuthMode('login');
-      setPanel(null);
-      showNotice('تم تغيير كلمة المرور بنجاح. يمكنك تسجيل الدخول الآن.');
+      setPanel('admin');
+      showNotice('تم تغيير كلمة مرور المدير وتسجيل الدخول بنجاح.');
+      void loadAdminOverview();
     } catch (error) {
       showNotice(error instanceof Error ? error.message : 'تعذر تحديث كلمة المرور. افتح رابط الاستعادة مرة أخرى.');
     } finally {
