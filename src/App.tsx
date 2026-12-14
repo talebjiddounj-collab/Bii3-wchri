@@ -264,7 +264,7 @@ export default function App() {
     ]);
     setAdminBusy(false);
     if (users.error || stores.error || orders.error) { showNotice('تعذر تحميل بعض بيانات لوحة الإدارة. تحقق من صلاحيات قاعدة البيانات.'); return; }
-    setAdminUsers(users.data ?? []); setAdminStores(stores.data ?? []); setAdminOrders(orders.data ?? []);
+    setAdminUsers(users.data ?? []); setAdminStores(stores.data ?? []); setPublicStores((stores.data ?? []).filter((store: any) => store.status === 'active')); setAdminOrders(orders.data ?? []);
   };
 
 
