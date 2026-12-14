@@ -4,7 +4,7 @@ import { categories, products, type Product } from './data';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 
 const formatPrice = (value: number) => new Intl.NumberFormat('ar-MR').format(value) + ' أوقية';
-type Panel = 'account' | 'notifications' | 'seller' | 'favorites' | 'product' | 'stores' | 'how' | 'admin' | null;
+type Panel = 'account' | 'notifications' | 'seller' | 'seller-dashboard' | 'favorites' | 'product' | 'stores' | 'how' | 'admin' | null;
 
 export default function App() {
   const [activeCategory, setActiveCategory] = useState('الكل');
@@ -30,6 +30,17 @@ export default function App() {
   const [userRole, setUserRole] = useState('customer');
   const [sellerApplications, setSellerApplications] = useState<any[]>([]);
   const [adminBusy, setAdminBusy] = useState(false);
+  const [adminUsers, setAdminUsers] = useState<any[]>([]);
+  const [adminStores, setAdminStores] = useState<any[]>([]);
+  const [adminOrders, setAdminOrders] = useState<any[]>([]);
+  const [sellerStore, setSellerStore] = useState<any | null>(null);
+  const [sellerProducts, setSellerProducts] = useState<any[]>([]);
+  const [sellerOrders, setSellerOrders] = useState<any[]>([]);
+  const [newProductTitle, setNewProductTitle] = useState('');
+  const [newProductPrice, setNewProductPrice] = useState('');
+  const [newProductCity, setNewProductCity] = useState('');
+  const [newProductStock, setNewProductStock] = useState('1');
+  const [newProductDescription, setNewProductDescription] = useState('');
 
   useEffect(() => {
     if (!supabase) {
@@ -185,6 +196,57 @@ export default function App() {
     finally { setAdminBusy(false); }
   };
 
+  const loadAdminOverview = async () => {
+    if (!supabase || userRole !== 'platform_admin') return;
+    setAdminBusy(true);
+    const [users, stores, orders] = await Promise.all([
+      supabase.from('profiles').select('id,display_name,role,account_status,created_at').order('created_at', { ascending: false }).limit(100),
+      supabase.from('stores').select('id,name,city,status,owner_id,created_at').order('created_at', { ascending: false }).limit(100),
+      supabase.from('orders').select('id,buyer_id,store_id,status,total_mru,created_at').order('created_at', { ascending: false }).limit(100),
+    ]);
+    setAdminBusy(false);
+    if (users.error || stores.error || orders.error) { showNotice('تعذر تحميل بعض بيانات لوحة الإدارة. تحقق من صلاحيات قاعدة البيانات.'); return; }
+    setAdminUsers(users.data ?? []); setAdminStores(stores.data ?? []); setAdminOrders(orders.data ?? []);
+  };
+
+  const loadSellerDashboard = async () => {
+    if (!supabase || userRole !== 'store_admin') return;
+    setAdminBusy(true);
+    try {
+      const { data: authData } = await supabase.auth.getUser();
+      if (!authData.user) throw new Error('يرجى تسجيل الدخول مرة أخرى.');
+      const { data: store, error: storeError } = await supabase.from('stores').select('id,name,city,description,status').eq('owner_id', authData.user.id).maybeSingle();
+      if (storeError) throw storeError;
+      if (!store) throw new Error('لم نعثر على متجر معتمد مرتبط بحسابك. تواصل مع إدارة المنصة.');
+      setSellerStore(store);
+      const [productsResult, ordersResult] = await Promise.all([
+        supabase.from('products').select('id,title,price_mru,stock_quantity,status,city,description,created_at').eq('store_id', store.id).order('created_at', { ascending: false }),
+        supabase.from('orders').select('id,status,total_mru,created_at,buyer_id,delivery_address,buyer_note').eq('store_id', store.id).order('created_at', { ascending: false }),
+      ]);
+      if (productsResult.error) throw productsResult.error; if (ordersResult.error) throw ordersResult.error;
+      setSellerProducts(productsResult.data ?? []); setSellerOrders(ordersResult.data ?? []);
+    } catch (error) { showNotice(error instanceof Error ? error.message : 'تعذر تحميل لوحة المتجر.'); }
+    finally { setAdminBusy(false); }
+  };
+
+  const submitNewProduct = async () => {
+    if (!supabase || !sellerStore) return;
+    const price = Number(newProductPrice); const stock = Number(newProductStock);
+    if (newProductTitle.trim().length < 2 || !Number.isFinite(price) || price <= 0 || !newProductCity || !Number.isInteger(stock) || stock < 0) { showNotice('أدخل اسم المنتج والسعر والمدينة والكمية بشكل صحيح.'); return; }
+    setAdminBusy(true);
+    try {
+      const { error } = await supabase.from('products').insert({ store_id: sellerStore.id, title: newProductTitle.trim(), description: newProductDescription.trim(), price_mru: price, stock_quantity: stock, city: newProductCity, status: 'active' });
+      if (error) throw error;
+      setNewProductTitle(''); setNewProductPrice(''); setNewProductStock('1'); setNewProductDescription('');
+      showNotice('تم نشر المنتج في قاعدة البيانات بنجاح.'); await loadSellerDashboard();
+    } catch (error) { showNotice(error instanceof Error ? error.message : 'تعذر إضافة المنتج.'); setAdminBusy(false); }
+  };
+
+  const updateSellerOrderStatus = async (orderId: string, status: string) => {
+    if (!supabase || userRole !== 'store_admin') return;
+    setAdminBusy(true); const { error } = await supabase.from('orders').update({ status }).eq('id', orderId); setAdminBusy(false);
+    if (error) showNotice('تعذر تحديث الطلب: ' + error.message); else { showNotice('تم تحديث حالة الطلب.'); await loadSellerDashboard(); }
+  };
   const loadSellerApplications = async () => {
     if (!supabase || userRole !== 'platform_admin') return;
     setAdminBusy(true);
@@ -283,8 +345,35 @@ export default function App() {
 
       {notice && <div className="toast" role="status"><CheckCircle2 size={18}/>{notice}</div>}
       {panel && <div className="modal-backdrop" onClick={() => setPanel(null)}><section className="app-modal" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}><button className="modal-close" aria-label="إغلاق" onClick={() => setPanel(null)}><X size={20}/></button>
-        {panel === 'account' && <><span className="modal-icon"><UserRound/></span><h2>حسابك في بيع وشري</h2>{authMode === 'recovery' ? <><p>اختر كلمة مرور جديدة لحسابك.</p><label>كلمة المرور الجديدة<input className="modal-input" type="password" autoComplete="new-password" value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} placeholder="6 أحرف على الأقل"/></label><label>تأكيد كلمة المرور<input className="modal-input" type="password" autoComplete="new-password" value={recoveryConfirmPassword} onChange={(event) => setRecoveryConfirmPassword(event.target.value)} placeholder="أعد كتابة كلمة المرور"/></label><button className="modal-primary" disabled={authBusy} onClick={handleUpdatePassword}>{authBusy ? 'جارٍ الحفظ...' : 'حفظ كلمة المرور الجديدة'}</button></> : authMode === 'forgot' ? <><p>أدخل البريد الإلكتروني المرتبط بحسابك، وسنرسل لك رابطًا لإعادة تعيين كلمة المرور.</p><label>البريد الإلكتروني<input className="modal-input" type="email" autoComplete="email" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="name@example.com"/></label><button className="modal-primary" disabled={authBusy} onClick={handleForgotPassword}>{authBusy ? 'جارٍ إرسال الرسالة...' : 'إرسال رابط الاستعادة'}</button><button className="modal-secondary" disabled={authBusy} onClick={() => setAuthMode('login')}>العودة إلى تسجيل الدخول</button></> : userEmail ? <><p>أنت مسجل الدخول بالبريد: <b>{userEmail}</b></p><div className="account-role"><ShieldCheck size={17}/><span>{userRole === 'platform_admin' ? 'المدير العام للمنصة' : userRole === 'store_admin' ? 'مدير متجر معتمد' : 'حساب مشتري'}</span></div>{userRole === 'platform_admin' && <button className="modal-primary" onClick={() => { setPanel('admin'); loadSellerApplications(); }}><Shield size={17}/> فتح لوحة الإدارة</button>}{userRole === 'store_admin' && <button className="modal-primary" onClick={() => showNotice('لوحة إدارة المتجر قيد التجهيز.')}>إدارة متجري</button>}<button className="modal-secondary" onClick={handleSignOut}><LogOut size={16}/> تسجيل الخروج</button></> : <><p>{authMode === 'login' ? 'سجّل الدخول لمتابعة مشترياتك وطلباتك.' : 'أنشئ حساب مشتري جديدًا للبدء.'}</p>{authMode === 'signup' && <label>الاسم الكامل<input className="modal-input" value={authName} onChange={(event) => setAuthName(event.target.value)} placeholder="اكتب اسمك"/></label>}<label>البريد الإلكتروني<input className="modal-input" type="email" autoComplete="email" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="name@example.com"/></label><label>كلمة المرور<input className="modal-input" type="password" autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} placeholder="6 أحرف على الأقل"/></label><button className="modal-primary" disabled={authBusy} onClick={handleAuth}>{authBusy ? 'جارٍ التنفيذ...' : authMode === 'login' ? 'تسجيل الدخول' : 'إنشاء الحساب'}</button>{authMode === 'login' && <button className="text-link" style={{ width: '100%', justifyContent: 'center', marginTop: 12 }} disabled={authBusy} onClick={() => setAuthMode('forgot')}>نسيت كلمة المرور؟</button>}<button className="modal-secondary" disabled={authBusy} onClick={() => setAuthMode(authMode === 'login' ? 'signup' : 'login')}>{authMode === 'login' ? 'إنشاء حساب جديد' : 'لدي حساب بالفعل'}</button><small className="demo-note">{dbStatus} {isSupabaseConfigured ? ' استخدم بريدًا إلكترونيًا حقيقيًا لتأكيد الحساب إذا طُلب ذلك.' : ' يلزم إعداد متغيرات اتصال Supabase.'}</small></>}</>}
-        {panel === 'admin' && userRole === 'platform_admin' && <><span className="modal-icon"><Shield/></span><h2>لوحة إدارة بيع وشري</h2><p>مرحبًا بك مديرًا عامًا. راجع طلبات الانضمام واعتمد البائعين.</p><div className="admin-summary"><b>{sellerApplications.filter((item) => item.status === 'pending').length}</b><span>طلبات تنتظر المراجعة</span></div>{adminBusy && <p>جارٍ تحميل البيانات...</p>}{sellerApplications.length ? <div className="admin-applications">{sellerApplications.map((application) => <article className="admin-application" key={application.id}><b>{application.store_name}</b><span>{application.city} · {application.status === 'pending' ? 'قيد المراجعة' : application.status === 'approved' ? 'مقبول' : 'مرفوض'}</span><p>{application.description || 'لا يوجد وصف للمتجر.'}</p>{application.status === 'pending' && <div className="admin-actions"><button disabled={adminBusy} onClick={() => reviewSellerApplication(application, 'approved')}>قبول الطلب</button><button disabled={adminBusy} onClick={() => reviewSellerApplication(application, 'rejected')}>رفض</button></div>}</article>)}</div> : !adminBusy && <div className="modal-empty"><ClipboardList size={25}/><b>لا توجد طلبات بائعين حتى الآن</b><span>ستظهر الطلبات الجديدة هنا عند إرسالها.</span></div>}<button className="modal-secondary" onClick={loadSellerApplications}>تحديث الطلبات</button></>}
+        {panel === 'account' && <><span className="modal-icon"><UserRound/></span><h2>حسابك في بيع وشري</h2>{authMode === 'recovery' ? <><p>اختر كلمة مرور جديدة لحسابك.</p><label>كلمة المرور الجديدة<input className="modal-input" type="password" autoComplete="new-password" value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} placeholder="6 أحرف على الأقل"/></label><label>تأكيد كلمة المرور<input className="modal-input" type="password" autoComplete="new-password" value={recoveryConfirmPassword} onChange={(event) => setRecoveryConfirmPassword(event.target.value)} placeholder="أعد كتابة كلمة المرور"/></label><button className="modal-primary" disabled={authBusy} onClick={handleUpdatePassword}>{authBusy ? 'جارٍ الحفظ...' : 'حفظ كلمة المرور الجديدة'}</button></> : authMode === 'forgot' ? <><p>أدخل البريد الإلكتروني المرتبط بحسابك، وسنرسل لك رابطًا لإعادة تعيين كلمة المرور.</p><label>البريد الإلكتروني<input className="modal-input" type="email" autoComplete="email" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="name@example.com"/></label><button className="modal-primary" disabled={authBusy} onClick={handleForgotPassword}>{authBusy ? 'جارٍ إرسال الرسالة...' : 'إرسال رابط الاستعادة'}</button><button className="modal-secondary" disabled={authBusy} onClick={() => setAuthMode('login')}>العودة إلى تسجيل الدخول</button></> : userEmail ? <><p>أنت مسجل الدخول بالبريد: <b>{userEmail}</b></p><div className="account-role"><ShieldCheck size={17}/><span>{userRole === 'platform_admin' ? 'المدير العام للمنصة' : userRole === 'store_admin' ? 'مدير متجر معتمد' : 'حساب مشتري'}</span></div>{userRole === 'platform_admin' && <button className="modal-primary" onClick={() => { setPanel('admin'); loadSellerApplications(); loadAdminOverview(); }}><Shield size={17}/> فتح لوحة الإدارة</button>}{userRole === 'store_admin' && <button className="modal-primary" onClick={() => { setPanel('seller-dashboard'); loadSellerDashboard(); }}>إدارة متجري</button>}<button className="modal-secondary" onClick={handleSignOut}><LogOut size={16}/> تسجيل الخروج</button></> : <><p>{authMode === 'login' ? 'سجّل الدخول لمتابعة مشترياتك وطلباتك.' : 'أنشئ حساب مشتري جديدًا للبدء.'}</p>{authMode === 'signup' && <label>الاسم الكامل<input className="modal-input" value={authName} onChange={(event) => setAuthName(event.target.value)} placeholder="اكتب اسمك"/></label>}<label>البريد الإلكتروني<input className="modal-input" type="email" autoComplete="email" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="name@example.com"/></label><label>كلمة المرور<input className="modal-input" type="password" autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} placeholder="6 أحرف على الأقل"/></label><button className="modal-primary" disabled={authBusy} onClick={handleAuth}>{authBusy ? 'جارٍ التنفيذ...' : authMode === 'login' ? 'تسجيل الدخول' : 'إنشاء الحساب'}</button>{authMode === 'login' && <button className="text-link" style={{ width: '100%', justifyContent: 'center', marginTop: 12 }} disabled={authBusy} onClick={() => setAuthMode('forgot')}>نسيت كلمة المرور؟</button>}<button className="modal-secondary" disabled={authBusy} onClick={() => setAuthMode(authMode === 'login' ? 'signup' : 'login')}>{authMode === 'login' ? 'إنشاء حساب جديد' : 'لدي حساب بالفعل'}</button><small className="demo-note">{dbStatus} {isSupabaseConfigured ? ' استخدم بريدًا إلكترونيًا حقيقيًا لتأكيد الحساب إذا طُلب ذلك.' : ' يلزم إعداد متغيرات اتصال Supabase.'}</small></>}</>}
+        {panel === 'admin' && userRole === 'platform_admin' && <><span className="modal-icon"><Shield/></span><h2>لوحة إدارة بيع وشري</h2><p>مرحبًا بك مديرًا عامًا. راجع طلبات الانضمام واعتمد البائعين.</p><div className="admin-summary"><b>{sellerApplications.filter((item) => item.status === 'pending').length}</b><span>طلبات تنتظر المراجعة</span></div>{adminBusy && <p>جارٍ تحميل البيانات...</p>}{sellerApplications.length ? <div className="admin-applications">{sellerApplications.map((application) => <article className="admin-application" key={application.id}><b>{application.store_name}</b><span>{application.city} · {application.status === 'pending' ? 'قيد المراجعة' : application.status === 'approved' ? 'مقبول' : 'مرفوض'}</span><p>{application.description || 'لا يوجد وصف للمتجر.'}</p>{application.status === 'pending' && <div className="admin-actions"><button disabled={adminBusy} onClick={() => reviewSellerApplication(application, 'approved')}>قبول الطلب</button><button disabled={adminBusy} onClick={() => reviewSellerApplication(application, 'rejected')}>رفض</button></div>}</article>)}</div> : !adminBusy && <div className="modal-empty"><ClipboardList size={25}/><b>لا توجد طلبات بائعين حتى الآن</b><span>ستظهر الطلبات الجديدة هنا عند إرسالها.</span></div>}<button className="modal-secondary" onClick={() => { loadSellerApplications(); loadAdminOverview(); }}>تحديث بيانات الإدارة</button>
+          <div className="admin-overview">
+            <h3>المستخدمون المسجلون ({adminUsers.length})</h3>
+            {adminUsers.map((u) => <article className="admin-application" key={u.id}><b>{u.display_name || 'مستخدم بلا اسم'}</b><span>{u.role} · {u.account_status}</span><small>{u.id}</small></article>)}
+            <h3>المتاجر ({adminStores.length})</h3>
+            {adminStores.map((s) => <article className="admin-application" key={s.id}><b>{s.name}</b><span>{s.city} · {s.status}</span></article>)}
+            <h3>الطلبات ({adminOrders.length})</h3>
+            {adminOrders.map((o) => <article className="admin-application" key={o.id}><b>{formatPrice(Number(o.total_mru || 0))}</b><span>{o.status} · {new Date(o.created_at).toLocaleDateString('ar-MR')}</span><small>رقم الطلب: {o.id}</small></article>)}
+          </div></>}
+        {panel === 'seller-dashboard' && userRole === 'store_admin' && <>
+          <span className="modal-icon"><Store/></span><h2>إدارة متجري</h2>
+          {sellerStore && <p>{sellerStore.name} · {sellerStore.city}</p>}
+          {adminBusy && <p>جارٍ تحميل بيانات المتجر...</p>}
+          <div className="seller-product-form">
+            <h3>إضافة منتج جديد</h3>
+            <label>اسم المنتج<input className="modal-input" value={newProductTitle} onChange={(e) => setNewProductTitle(e.target.value)} placeholder="اسم المنتج"/></label>
+            <label>السعر بالأوقية<input className="modal-input" type="number" min="1" value={newProductPrice} onChange={(e) => setNewProductPrice(e.target.value)} placeholder="السعر"/></label>
+            <label>المدينة<input className="modal-input" value={newProductCity} onChange={(e) => setNewProductCity(e.target.value)} placeholder="مثال: نواكشوط"/></label>
+            <label>الكمية المتوفرة<input className="modal-input" type="number" min="0" value={newProductStock} onChange={(e) => setNewProductStock(e.target.value)}/></label>
+            <label>وصف المنتج<textarea className="modal-input" rows={2} value={newProductDescription} onChange={(e) => setNewProductDescription(e.target.value)} placeholder="تفاصيل المنتج"/></label>
+            <button className="modal-primary" disabled={adminBusy || !sellerStore} onClick={submitNewProduct}>نشر المنتج</button>
+          </div>
+          <h3>منتجات متجري ({sellerProducts.length})</h3>
+          {sellerProducts.map((p) => <article className="admin-application" key={p.id}><b>{p.title}</b><span>{formatPrice(Number(p.price_mru))} · الكمية: {p.stock_quantity ?? 'غير محدودة'} · {p.status}</span></article>)}
+          <h3>الطلبات الواردة ({sellerOrders.length})</h3>
+          {sellerOrders.length ? sellerOrders.map((o) => <article className="admin-application" key={o.id}><b>{formatPrice(Number(o.total_mru))}</b><span>{o.status} · {new Date(o.created_at).toLocaleDateString('ar-MR')}</span><p>{o.buyer_note || 'لا توجد ملاحظة من المشتري.'}</p><div className="admin-actions">{o.status === 'pending' && <><button disabled={adminBusy} onClick={() => updateSellerOrderStatus(o.id, 'accepted')}>قبول الطلب</button><button disabled={adminBusy} onClick={() => updateSellerOrderStatus(o.id, 'rejected')}>رفض الطلب</button></>}{o.status === 'accepted' && <button disabled={adminBusy} onClick={() => updateSellerOrderStatus(o.id, 'preparing')}>بدء التجهيز</button>}{o.status === 'preparing' && <button disabled={adminBusy} onClick={() => updateSellerOrderStatus(o.id, 'shipped')}>تم الشحن</button>}{o.status === 'shipped' && <button disabled={adminBusy} onClick={() => updateSellerOrderStatus(o.id, 'completed')}>إكمال الطلب</button>}</div></article>) : <div className="modal-empty"><b>لا توجد طلبات واردة حتى الآن</b></div>}
+          <button className="modal-secondary" onClick={loadSellerDashboard}>تحديث لوحة المتجر</button>
+        </>}
         {panel === 'notifications' && <><span className="modal-icon"><Bell/></span><h2>الإشعارات</h2><div className="modal-empty"><Bell size={25}/><b>لا توجد إشعارات حتى الآن</b><span>ستظهر هنا تحديثات طلباتك ورسائل المتجر.</span></div></>}
         {panel === 'seller' && <>{sellerSent ? <><span className="modal-icon success"><CheckCircle2/></span><h2>تم إرسال طلب الانضمام</h2><p>تم حفظ طلبك في قاعدة البيانات. ستتمكن من متابعة النتيجة بعد مراجعته من إدارة المنصة.</p><button className="modal-primary" onClick={() => setPanel(null)}>حسنًا</button></> : <><span className="modal-icon"><Store/></span><h2>طلب الانضمام كبائع</h2><p>كل حساب يبدأ كمشتري. أرسل بيانات متجرك ليراجعها مدير المنصة.</p><label>اسم المتجر<input className="modal-input" placeholder="اكتب اسم متجرك" value={sellerStoreName} onChange={(event) => setSellerStoreName(event.target.value)}/></label><label>المدينة<select className="modal-input" value={sellerCity} onChange={(event) => setSellerCity(event.target.value)}><option value="" disabled>اختر المدينة</option><option>نواكشوط</option><option>نواذيبو</option><option>أطار</option><option>كيفه</option><option>العيون</option><option>مدينة أخرى</option></select></label><label>وصف مختصر للمتجر<textarea className="modal-input" rows={3} placeholder="ما المنتجات التي ستبيعها؟" value={sellerDescription} onChange={(event) => setSellerDescription(event.target.value)}/></label><button className="modal-primary" disabled={adminBusy} onClick={submitSellerApplication}>{adminBusy ? 'جارٍ إرسال الطلب...' : 'إرسال طلب الانضمام'}</button><small className="demo-note">سيُحفظ الطلب في قاعدة البيانات ولن تُمنح صلاحية البائع إلا بعد موافقة المدير العام.</small></>}</>}
         {panel === 'favorites' && <><span className="modal-icon"><Heart/></span><h2>منتجاتك المفضلة</h2>{favorites.length ? <div className="favorite-list">{products.filter((p) => favorites.includes(p.id)).map((p) => <button key={p.id} onClick={() => openProduct(p)}><img src={p.image} alt=""/><span><b>{p.title}</b><small>{formatPrice(p.price)}</small></span></button>)}</div> : <div className="modal-empty"><Heart size={25}/><b>لم تضف منتجات للمفضلة بعد</b><span>اضغط على القلب في أي منتج لحفظه هنا.</span></div>}</>}
