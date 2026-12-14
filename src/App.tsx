@@ -21,6 +21,7 @@ export default function App() {
   const [notice, setNotice] = useState('');
   const [sellerSent, setSellerSent] = useState(false);
   const [sellerIntent, setSellerIntent] = useState(false);
+  const [onboardingRole, setOnboardingRole] = useState<'customer' | 'seller' | null>(null);
   const [purchaseIntent, setPurchaseIntent] = useState(false);
   const [buyerRecipientName, setBuyerRecipientName] = useState('');
   const [buyerPhone, setBuyerPhone] = useState('');
@@ -127,6 +128,10 @@ export default function App() {
       showNotice('أدخل البريد الإلكتروني وكلمة المرور.');
       return;
     }
+    if (authMode === 'signup' && onboardingRole === 'seller' && (!sellerStoreName.trim() || !sellerCity || !sellerDescription.trim())) {
+      showNotice('أكمل اسم المتجر والمدينة ووصف النشاط قبل إنشاء حساب البائع.');
+      return;
+    }
     if (authMode === 'signup' && authPassword.length < 6) {
       showNotice('كلمة المرور يجب أن تكون 6 أحرف على الأقل.');
       return;
@@ -141,12 +146,20 @@ export default function App() {
         });
         if (error) throw error;
         if (data.session) {
-          setPanel(sellerIntent ? 'seller' : purchaseIntent ? 'product' : null);
           setSellerIntent(false);
           setPurchaseIntent(false);
-          showNotice('تم إنشاء الحساب وتسجيل الدخول بنجاح.');
+          if (onboardingRole === 'seller') {
+            setPanel('seller');
+            await submitSellerApplication();
+          } else {
+            setPanel(purchaseIntent ? 'product' : null);
+            showNotice('تم إنشاء الحساب وتسجيل الدخول بنجاح.');
+          }
+          setOnboardingRole(null);
         } else {
-          showNotice('تم إنشاء الحساب. افحص بريدك الإلكتروني لتأكيده ثم سجّل الدخول.');
+          showNotice(onboardingRole === 'seller'
+            ? 'تم إنشاء الحساب. أكّد بريدك الإلكتروني ثم سجّل الدخول لإرسال طلب متجرك.'
+            : 'تم إنشاء الحساب. افحص بريدك الإلكتروني لتأكيده ثم سجّل الدخول.');
           setAuthMode('login');
         }
       } else {
@@ -158,12 +171,22 @@ export default function App() {
         const { data: profile } = await supabase.from('profiles').select('role').eq('id', signedIn.user.id).maybeSingle();
         const role = profile?.role ?? 'customer';
         setUserRole(role);
-        if (role === 'platform_admin') setPanel('admin');
-        else if (role === 'store_admin') setPanel('seller-dashboard');
-        else setPanel(sellerIntent ? 'seller' : purchaseIntent ? 'product' : null);
+        if (role === 'platform_admin') {
+          setPanel('admin');
+          showNotice('تم تسجيل الدخول بنجاح.');
+        } else if (role === 'store_admin') {
+          setPanel('seller-dashboard');
+          showNotice('تم تسجيل الدخول بنجاح.');
+        } else if (onboardingRole === 'seller') {
+          setPanel('seller');
+          await submitSellerApplication();
+        } else {
+          setPanel(purchaseIntent ? 'product' : null);
+          showNotice('تم تسجيل الدخول بنجاح.');
+        }
         setSellerIntent(false);
         setPurchaseIntent(false);
-        showNotice('تم تسجيل الدخول بنجاح.');
+        setOnboardingRole(null);
       }
     } catch (error) {
       showNotice(error instanceof Error ? error.message : 'تعذر إكمال العملية. حاول مرة أخرى.');
@@ -231,9 +254,10 @@ export default function App() {
       const { data: authData, error: authError } = await supabase.auth.getUser();
       if (authError) throw authError;
       if (!authData.user) {
-        setSellerIntent(true);
+        setOnboardingRole('seller');
+        setAuthMode('signup');
         setPanel('account');
-        showNotice('أنشئ حسابًا عاديًا أو سجّل الدخول أولًا، وسنعيدك إلى طلب البائع تلقائيًا.');
+        showNotice('اختر بيانات حسابك وأكمل بيانات متجرك في هذه الخطوة.');
         return;
       }
       if (userRole !== 'customer') {
@@ -491,7 +515,7 @@ export default function App() {
           <nav className="desktop-nav" aria-label="التنقل الرئيسي">
             {['الرئيسية', 'الأقسام', 'المتاجر', 'كيف نعمل'].map((item) => <button key={item} className={activeNav === item ? 'nav-link active' : 'nav-link'} onClick={() => navAction(item)}>{item}</button>)}
           </nav>
-          <div className="header-actions"><button className="icon-button" aria-label="الإشعارات" onClick={() => setPanel('notifications')}><Bell size={19}/></button><button className="account-button" onClick={() => setPanel('account')}><UserRound size={17}/> حسابي</button><button className="sell-button" onClick={() => { setSellerSent(false); setSellerIntent(true); setPanel('seller'); }}><Plus size={18}/> أضف إعلانك</button></div>
+          <div className="header-actions"><button className="icon-button" aria-label="الإشعارات" onClick={() => setPanel('notifications')}><Bell size={19}/></button><button className="account-button" onClick={() => { setOnboardingRole(null); setAuthMode('login'); setPanel('account'); }}><UserRound size={17}/> حسابي</button><button className="sell-button" onClick={() => { setSellerSent(false); setOnboardingRole(userEmail ? 'seller' : 'seller'); setAuthMode(userEmail ? 'login' : 'signup'); setPanel(userEmail ? 'seller' : 'account'); }}><Plus size={18}/> أضف إعلانك</button></div>
           <button className="mobile-menu" aria-label="فتح الحساب" onClick={() => setPanel('account')}><Menu/></button>
         </div>
       </header>
@@ -502,7 +526,7 @@ export default function App() {
           <h1>كل ما تبحث عنه،<br/><em>في مكان واحد.</em></h1>
           <p>اكتشف منتجات مميزة من بائعين في موريتانيا، أو اعرض منتجاتك للبيع بكل سهولة.</p>
           <div className="hero-search"><Search size={21}/><input value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && document.getElementById('products')?.scrollIntoView({ behavior: 'smooth' })} placeholder="ماذا تبحث عنه اليوم؟" aria-label="ابحث عن منتج"/><button onClick={() => document.getElementById('products')?.scrollIntoView({ behavior: 'smooth' })}>ابحث الآن <ArrowLeft size={17}/></button></div>
-          <div className="hero-meta"><span><ShieldCheck size={16}/> تجربة تسوق موثوقة</span><span><MapPin size={16}/> جميع مدن موريتانيا</span></div><div className="hero-meta"><button className="sell-button large" onClick={() => setPanel('account')}>الدخول كمستخدم عادي</button><button className="outline-button" onClick={() => { setSellerSent(false); setSellerIntent(true); setPanel('seller'); }}>الانضمام كبائع</button></div>
+          <div className="hero-meta"><span><ShieldCheck size={16}/> تجربة تسوق موثوقة</span><span><MapPin size={16}/> جميع مدن موريتانيا</span></div><div className="hero-meta"><button className="sell-button large" onClick={() => { setOnboardingRole('customer'); setAuthMode('signup'); setPanel('account'); }}>التسجيل كمستخدم عادي</button><button className="outline-button" onClick={() => { setSellerSent(false); setOnboardingRole('seller'); setAuthMode('signup'); setPanel('account'); }}>التسجيل كبائع</button></div>
         </div><div className="hero-art"><div className="hero-image-wrap"><img src="https://images.unsplash.com/photo-1441986300917-64674bd600d8?w=1200&q=90" alt="متجر عصري"/></div><div className="floating-card floating-top"><span className="floating-icon"><Store size={19}/></span><span><b>متاجر محلية</b><small>اكتشف بائعين بالقرب منك</small></span></div><div className="floating-card floating-bottom"><span className="rating-stars">★ ★ ★ ★ ★</span><b>تسوّق بثقة</b><small>تجربة أسهل للجميع</small></div><div className="hero-orbit"/></div></div></section>
 
         <section className="trust-row"><div className="container trust-grid"><div><span className="trust-icon"><ShieldCheck/></span><span><b>تسوّق بثقة</b><small>متابعة واضحة للطلبات</small></span></div><div><span className="trust-icon"><Store/></span><span><b>بائعون معتمدون</b><small>متاجر بعد مراجعة الطلب</small></span></div><div><span className="trust-icon"><MapPin/></span><span><b>من كل موريتانيا</b><small>منتجات من مدن متعددة</small></span></div></div></section>
@@ -517,7 +541,7 @@ export default function App() {
           {visibleProducts.length > 8 && <div className="center-action"><button className="outline-button" onClick={() => setShowAll(!showAll)}>{showAll ? 'عرض أقل' : 'عرض المزيد'} <ChevronDown size={16}/></button></div>}
         </div></section>
 
-        <section className="seller-banner container"><div className="seller-copy"><span className="section-kicker">لديك ما تريد بيعه؟</span><h2>حوّل منتجاتك إلى فرص جديدة.</h2><p>قدّم طلب الانضمام كبائع، وبعد الموافقة يمكنك إنشاء متجرك وإدارة منتجاتك وطلباتك.</p><button className="sell-button large" onClick={() => { setSellerSent(false); setSellerIntent(true); setPanel('seller'); }}><Plus size={18}/> ابدأ البيع معنا</button></div><div className="seller-visual"><div className="seller-circle"><Store size={74}/></div><span className="seller-spark">✦</span></div></section>
+        <section className="seller-banner container"><div className="seller-copy"><span className="section-kicker">لديك ما تريد بيعه؟</span><h2>حوّل منتجاتك إلى فرص جديدة.</h2><p>قدّم طلب الانضمام كبائع، وبعد الموافقة يمكنك إنشاء متجرك وإدارة منتجاتك وطلباتك.</p><button className="sell-button large" onClick={() => { setSellerSent(false); setOnboardingRole('seller'); setAuthMode(userEmail ? 'login' : 'signup'); setPanel(userEmail ? 'seller' : 'account'); }}><Plus size={18}/> ابدأ البيع معنا</button></div><div className="seller-visual"><div className="seller-circle"><Store size={74}/></div><span className="seller-spark">✦</span></div></section>
       </main>
 
       <footer className="footer"><div className="container footer-inner"><div className="brand footer-brand"><span className="brand-mark"><ShoppingBag size={22}/></span><span><strong>بيع وشري</strong><small>Bii3 w Chri</small></span></div><p>بيع بسهولة، واشترِ بثقة.</p><span>© 2026 بيع وشري. جميع الحقوق محفوظة.</span></div></footer>
@@ -525,7 +549,7 @@ export default function App() {
 
       {notice && <div className="toast" role="status"><CheckCircle2 size={18}/>{notice}</div>}
       {panel && <div className="modal-backdrop" onClick={() => setPanel(null)}><section className="app-modal" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}><button className="modal-close" aria-label="إغلاق" onClick={() => setPanel(null)}><X size={20}/></button>
-        {panel === 'account' && <><span className="modal-icon"><UserRound/></span><h2>حسابك في بيع وشري</h2>{authMode === 'recovery' ? <><p>اختر كلمة مرور جديدة لحسابك.</p><label>كلمة المرور الجديدة<input className="modal-input" type="password" autoComplete="new-password" value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} placeholder="6 أحرف على الأقل"/></label><label>تأكيد كلمة المرور<input className="modal-input" type="password" autoComplete="new-password" value={recoveryConfirmPassword} onChange={(event) => setRecoveryConfirmPassword(event.target.value)} placeholder="أعد كتابة كلمة المرور"/></label><button className="modal-primary" disabled={authBusy} onClick={handleUpdatePassword}>{authBusy ? 'جارٍ الحفظ...' : 'حفظ كلمة المرور الجديدة'}</button></> : authMode === 'forgot' ? <><p>أدخل البريد الإلكتروني المرتبط بحسابك، وسنرسل لك رابطًا لإعادة تعيين كلمة المرور.</p><label>البريد الإلكتروني<input className="modal-input" type="email" autoComplete="email" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="name@example.com"/></label><button className="modal-primary" disabled={authBusy} onClick={handleForgotPassword}>{authBusy ? 'جارٍ إرسال الرسالة...' : 'إرسال رابط الاستعادة'}</button><button className="modal-secondary" disabled={authBusy} onClick={() => setAuthMode('login')}>العودة إلى تسجيل الدخول</button></> : userEmail ? <><p>أنت مسجل الدخول بالبريد: <b>{userEmail}</b></p><div className="account-role"><ShieldCheck size={17}/><span>{userRole === 'platform_admin' ? 'المدير العام للمنصة' : userRole === 'store_admin' ? 'مدير متجر معتمد' : 'حساب مشتري'}</span></div>{userRole === 'customer' && <button className="modal-primary" onClick={() => { setPanel('buyer-orders'); loadBuyerOrders(); }}>طلباتي ومتابعة الشحن</button>}{userRole === 'platform_admin' && <button className="modal-primary" onClick={() => { setPanel('admin'); loadSellerApplications(); loadAdminOverview(); }}><Shield size={17}/> فتح لوحة الإدارة</button>}{userRole === 'store_admin' && <button className="modal-primary" onClick={() => { setPanel('seller-dashboard'); loadSellerDashboard(); }}>إدارة متجري</button>}<button className="modal-secondary" onClick={handleSignOut}><LogOut size={16}/> تسجيل الخروج</button></> : <><p>{authMode === 'login' ? 'سجّل الدخول لمتابعة مشترياتك وطلباتك.' : 'أنشئ حساب مشتري جديدًا للبدء.'}</p>{authMode === 'signup' && <label>الاسم الكامل<input className="modal-input" value={authName} onChange={(event) => setAuthName(event.target.value)} placeholder="اكتب اسمك"/></label>}<label>البريد الإلكتروني<input className="modal-input" type="email" autoComplete="email" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="name@example.com"/></label><label>كلمة المرور<input className="modal-input" type="password" autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} placeholder="6 أحرف على الأقل"/></label><button className="modal-primary" disabled={authBusy} onClick={handleAuth}>{authBusy ? 'جارٍ التنفيذ...' : authMode === 'login' ? 'تسجيل الدخول' : 'إنشاء الحساب'}</button>{authMode === 'login' && <button className="text-link" style={{ width: '100%', justifyContent: 'center', marginTop: 12 }} disabled={authBusy} onClick={() => setAuthMode('forgot')}>نسيت كلمة المرور؟</button>}<button className="modal-secondary" disabled={authBusy} onClick={() => setAuthMode(authMode === 'login' ? 'signup' : 'login')}>{authMode === 'login' ? 'إنشاء حساب جديد' : 'لدي حساب بالفعل'}</button><small className="demo-note">{dbStatus} {isSupabaseConfigured ? ' استخدم بريدًا إلكترونيًا حقيقيًا لتأكيد الحساب إذا طُلب ذلك.' : ' يلزم إعداد متغيرات اتصال Supabase.'}</small></>}</>}
+        {panel === 'account' && <><span className="modal-icon"><UserRound/></span><h2>حسابك في بيع وشري</h2>{authMode === 'recovery' ? <><p>اختر كلمة مرور جديدة لحسابك.</p><label>كلمة المرور الجديدة<input className="modal-input" type="password" autoComplete="new-password" value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} placeholder="6 أحرف على الأقل"/></label><label>تأكيد كلمة المرور<input className="modal-input" type="password" autoComplete="new-password" value={recoveryConfirmPassword} onChange={(event) => setRecoveryConfirmPassword(event.target.value)} placeholder="أعد كتابة كلمة المرور"/></label><button className="modal-primary" disabled={authBusy} onClick={handleUpdatePassword}>{authBusy ? 'جارٍ الحفظ...' : 'حفظ كلمة المرور الجديدة'}</button></> : authMode === 'forgot' ? <><p>أدخل البريد الإلكتروني المرتبط بحسابك، وسنرسل لك رابطًا لإعادة تعيين كلمة المرور.</p><label>البريد الإلكتروني<input className="modal-input" type="email" autoComplete="email" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="name@example.com"/></label><button className="modal-primary" disabled={authBusy} onClick={handleForgotPassword}>{authBusy ? 'جارٍ إرسال الرسالة...' : 'إرسال رابط الاستعادة'}</button><button className="modal-secondary" disabled={authBusy} onClick={() => setAuthMode('login')}>العودة إلى تسجيل الدخول</button></> : userEmail ? <><p>أنت مسجل الدخول بالبريد: <b>{userEmail}</b></p><div className="account-role"><ShieldCheck size={17}/><span>{userRole === 'platform_admin' ? 'المدير العام للمنصة' : userRole === 'store_admin' ? 'مدير متجر معتمد' : 'حساب مشتري'}</span></div>{userRole === 'customer' && <button className="modal-primary" onClick={() => { setPanel('buyer-orders'); loadBuyerOrders(); }}>طلباتي ومتابعة الشحن</button>}{userRole === 'platform_admin' && <button className="modal-primary" onClick={() => { setPanel('admin'); loadSellerApplications(); loadAdminOverview(); }}><Shield size={17}/> فتح لوحة الإدارة</button>}{userRole === 'store_admin' && <button className="modal-primary" onClick={() => { setPanel('seller-dashboard'); loadSellerDashboard(); }}>إدارة متجري</button>}{userRole === 'customer' && <button className="modal-secondary" onClick={() => { setSellerSent(false); setPanel('seller'); }}>طلب الانضمام كبائع</button>}<button className="modal-secondary" onClick={handleSignOut}><LogOut size={16}/> تسجيل الخروج</button></> : onboardingRole === null ? <><p>اختر نوع حسابك للبدء. يمكنك تغيير اختيارك قبل إنشاء الحساب.</p><div className="role-choice-grid"><button className="role-choice-card" onClick={() => { setOnboardingRole('customer'); setAuthMode('signup'); }}><span className="role-choice-icon"><UserRound/></span><b>مستخدم عادي</b><small>تصفح المنتجات واشترِ وتابع طلباتك.</small><span className="role-choice-action">إنشاء حساب مشتري</span></button><button className="role-choice-card" onClick={() => { setOnboardingRole('seller'); setAuthMode('signup'); }}><span className="role-choice-icon"><Store/></span><b>بائع</b><small>قدّم بيانات متجرك وابدأ إجراءات الانضمام.</small><span className="role-choice-action">إنشاء حساب بائع</span></button></div><small className="demo-note">{dbStatus}</small></> : <><div className="onboarding-selected"><span className="role-choice-icon">{onboardingRole === 'seller' ? <Store/> : <UserRound/>}</span><span><b>{onboardingRole === 'seller' ? 'التسجيل كبائع' : 'التسجيل كمستخدم عادي'}</b><small>{onboardingRole === 'seller' ? 'أكمل بيانات حسابك ومتجرك في النموذج نفسه.' : 'أنشئ حسابك لتبدأ التسوق ومتابعة الطلبات.'}</small></span><button type="button" onClick={() => setOnboardingRole(null)}>تغيير</button></div><p>{authMode === 'login' ? 'سجّل الدخول للمتابعة بحسابك.' : 'أدخل بياناتك لإتمام التسجيل.'}</p>{authMode === 'signup' && <label>الاسم الكامل<input className="modal-input" value={authName} onChange={(event) => setAuthName(event.target.value)} placeholder="اكتب اسمك" autoComplete="name"/></label>}{authMode === 'signup' && onboardingRole === 'seller' && <div className="seller-onboarding-fields"><h3>بيانات المتجر</h3><label>اسم المتجر<input className="modal-input" value={sellerStoreName} onChange={(event) => setSellerStoreName(event.target.value)} placeholder="مثال: متجر الأناقة"/></label><label>رقم الهاتف (اختياري)<input className="modal-input" type="tel" dir="ltr" value={sellerPhone} onChange={(event) => setSellerPhone(event.target.value)} placeholder="+222..."/></label><label>المدينة<select className="modal-input" value={sellerCity} onChange={(event) => setSellerCity(event.target.value)}><option value="" disabled>اختر المدينة</option><option>نواكشوط</option><option>نواذيبو</option><option>أطار</option><option>كيفه</option><option>العيون</option><option>مدينة أخرى</option></select></label><label>نوع المنتجات ووصف المتجر<textarea className="modal-input" rows={3} value={sellerDescription} onChange={(event) => setSellerDescription(event.target.value)} placeholder="ما المنتجات التي ستبيعها؟ عرّفنا بمتجرك."/></label><p className="seller-fee-note">رسوم الانضمام: <b>500 أوقية جديدة</b>. بعد إرسال الطلب، تواصل مع الإدارة عبر واتساب لإتمام الإجراءات. لن تُفعّل صلاحية البيع إلا بعد موافقة الإدارة.</p></div>}<label>البريد الإلكتروني<input className="modal-input" type="email" autoComplete="email" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="name@example.com"/></label><label>كلمة المرور<input className="modal-input" type="password" autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} placeholder="6 أحرف على الأقل"/></label><button className="modal-primary" disabled={authBusy} onClick={handleAuth}>{authBusy ? 'جارٍ التنفيذ...' : authMode === 'login' ? 'تسجيل الدخول' : onboardingRole === 'seller' ? 'إنشاء الحساب وإرسال طلب البائع' : 'إنشاء حساب والبدء بالتسوق'}</button>{authMode === 'login' && <button className="text-link" style={{ width: '100%', justifyContent: 'center', marginTop: 12 }} disabled={authBusy} onClick={() => setAuthMode('forgot')}>نسيت كلمة المرور؟</button>}<button className="modal-secondary" disabled={authBusy} onClick={() => setAuthMode(authMode === 'login' ? 'signup' : 'login')}>{authMode === 'login' ? 'ليس لدي حساب — إنشاء حساب جديد' : 'لدي حساب بالفعل — تسجيل الدخول'}</button><small className="demo-note">{dbStatus} {isSupabaseConfigured ? ' استخدم بريدًا إلكترونيًا حقيقيًا لتأكيد الحساب إذا طُلب ذلك.' : ' يلزم إعداد متغيرات اتصال Supabase.'}</small></>}</>}
         {panel === 'admin' && userRole === 'platform_admin' && <><span className="modal-icon"><Shield/></span><h2>لوحة إدارة بيع وشري</h2><p>مرحبًا بك مديرًا عامًا. راجع طلبات الانضمام واعتمد البائعين.</p><div className="admin-summary"><b>{sellerApplications.filter((item) => item.status === 'pending').length}</b><span>طلبات تنتظر المراجعة</span></div>{adminBusy && <p>جارٍ تحميل البيانات...</p>}{sellerApplications.length ? <div className="admin-applications">{sellerApplications.map((application) => <article className="admin-application" key={application.id}><b>{application.store_name}</b><span>{application.applicant?.display_name || "مستخدم مسجل"} · {application.applicant?.phone || "لا يوجد هاتف"} · {application.city} · {application.status === 'pending' ? 'قيد المراجعة' : application.status === 'approved' ? 'مقبول' : 'مرفوض'}</span><p>{application.description || 'لا يوجد وصف للمتجر.'}</p>{application.status === 'pending' && <div className="admin-actions"><button disabled={adminBusy} onClick={() => reviewSellerApplication(application, 'approved')}>قبول الطلب</button><button disabled={adminBusy} onClick={() => reviewSellerApplication(application, 'rejected')}>رفض</button></div>}</article>)}</div> : !adminBusy && <div className="modal-empty"><ClipboardList size={25}/><b>لا توجد طلبات بائعين حتى الآن</b><span>ستظهر الطلبات الجديدة هنا عند إرسالها.</span></div>}<button className="modal-secondary" onClick={() => { loadSellerApplications(); loadAdminOverview(); }}>تحديث بيانات الإدارة</button>
           <div className="admin-overview">
             <h3>المستخدمون المسجلون ({adminUsers.length})</h3>
