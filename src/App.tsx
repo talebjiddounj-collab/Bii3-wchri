@@ -54,6 +54,7 @@ export default function App() {
   const [newProductStock, setNewProductStock] = useState('1');
   const [newProductDescription, setNewProductDescription] = useState('');
   const [newProductImageUrl, setNewProductImageUrl] = useState('');
+  const [newProductImageFile, setNewProductImageFile] = useState<File | null>(null);
   const [dbProducts, setDbProducts] = useState<ProductListing[]>([]);
 
   useEffect(() => {
@@ -289,13 +290,47 @@ export default function App() {
     if (!supabase || !sellerStore) return;
     const price = Number(newProductPrice); const stock = Number(newProductStock);
     if (newProductTitle.trim().length < 2 || !Number.isFinite(price) || price <= 0 || !newProductCity || !Number.isInteger(stock) || stock < 0) { showNotice('أدخل اسم المنتج والسعر والمدينة والكمية بشكل صحيح.'); return; }
+    if (newProductImageFile && (!['image/jpeg', 'image/png', 'image/webp'].includes(newProductImageFile.type) || newProductImageFile.size > 5 * 1024 * 1024)) {
+      showNotice('اختر صورة JPG أو PNG أو WebP بحجم لا يتجاوز 5 ميغابايت.');
+      return;
+    }
     setAdminBusy(true);
+    let uploadedPath: string | null = null;
     try {
-      const { error } = await supabase.from('products').insert({ store_id: sellerStore.id, title: newProductTitle.trim(), description: newProductDescription.trim(), price_mru: price, stock_quantity: stock, condition: 'new', city: newProductCity, image_urls: newProductImageUrl.trim() ? [newProductImageUrl.trim()] : [], status: 'active' });
+      let imageUrls = newProductImageUrl.trim() ? [newProductImageUrl.trim()] : [];
+      if (newProductImageFile) {
+        const safeName = newProductImageFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const storagePath = `${sellerStore.id}/${crypto.randomUUID()}-${safeName}`;
+        const { data: uploaded, error: uploadError } = await supabase.storage.from('product-images').upload(storagePath, newProductImageFile, {
+          cacheControl: '3600',
+          upsert: false,
+          contentType: newProductImageFile.type,
+        });
+        if (uploadError) throw uploadError;
+        uploadedPath = uploaded.path;
+        const { data: publicImage } = supabase.storage.from('product-images').getPublicUrl(uploaded.path);
+        imageUrls = [publicImage.publicUrl];
+      }
+      const { error } = await supabase.from('products').insert({
+        store_id: sellerStore.id,
+        title: newProductTitle.trim(),
+        description: newProductDescription.trim(),
+        price_mru: price,
+        stock_quantity: stock,
+        condition: 'new',
+        city: newProductCity,
+        image_urls: imageUrls,
+        status: 'active',
+      });
       if (error) throw error;
-      setNewProductTitle(''); setNewProductPrice(''); setNewProductStock('1'); setNewProductDescription(''); setNewProductImageUrl('');
-      showNotice('تم نشر المنتج في قاعدة البيانات بنجاح.'); await loadSellerDashboard();
-    } catch (error) { showNotice(error instanceof Error ? error.message : 'تعذر إضافة المنتج.'); setAdminBusy(false); }
+      setNewProductTitle(''); setNewProductPrice(''); setNewProductStock('1'); setNewProductDescription(''); setNewProductImageUrl(''); setNewProductImageFile(null);
+      showNotice('تم نشر المنتج في قاعدة البيانات بنجاح.');
+      await loadSellerDashboard();
+    } catch (error) {
+      if (uploadedPath) await supabase.storage.from('product-images').remove([uploadedPath]);
+      showNotice(error instanceof Error ? error.message : 'تعذر إضافة المنتج.');
+      setAdminBusy(false);
+    }
   };
 
   const updateSellerOrderStatus = async (orderId: string, status: string) => {
@@ -454,7 +489,7 @@ export default function App() {
             <label>المدينة<input className="modal-input" value={newProductCity} onChange={(e) => setNewProductCity(e.target.value)} placeholder="مثال: نواكشوط"/></label>
             <label>الكمية المتوفرة<input className="modal-input" type="number" min="0" value={newProductStock} onChange={(e) => setNewProductStock(e.target.value)}/></label>
             <label>وصف المنتج<textarea className="modal-input" rows={2} value={newProductDescription} onChange={(e) => setNewProductDescription(e.target.value)} placeholder="تفاصيل المنتج"/></label>
-            <label>رابط صورة المنتج (اختياري)<input className="modal-input" type="url" value={newProductImageUrl} onChange={(e) => setNewProductImageUrl(e.target.value)} placeholder="https://..."/></label>
+            <label>رفع صورة من الجهاز (JPG أو PNG أو WebP)<input className="modal-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setNewProductImageFile(e.target.files?.[0] ?? null)}/></label>{newProductImageFile && <small className="demo-note">الصورة المختارة: {newProductImageFile.name}</small>}<label>أو رابط صورة (اختياري)<input className="modal-input" type="url" value={newProductImageUrl} onChange={(e) => setNewProductImageUrl(e.target.value)} placeholder="https://..."/></label>
             <button className="modal-primary" disabled={adminBusy || !sellerStore} onClick={submitNewProduct}>نشر المنتج</button>
           </div>
           <h3>منتجات متجري ({sellerProducts.length})</h3>
