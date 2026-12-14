@@ -6,7 +6,7 @@ import { supabase, isSupabaseConfigured } from './lib/supabase';
 const ADMIN_WHATSAPP = '22244246848';
 const SELLER_JOIN_FEE = '500 أوقية جديدة';
 const formatPrice = (value: number) => new Intl.NumberFormat('ar-MR').format(value) + ' أوقية';
-const orderStatusText = (status: string) => ({ pending: 'بانتظار المتجر', accepted: 'تم قبول الطلب', rejected: 'تم رفض الطلب', preparing: 'قيد التجهيز', shipped: 'تم الشحن', completed: 'مكتمل', cancelled: 'ملغي' }[status] ?? status);
+const orderStatusText = (status: string) => (({ pending: 'بانتظار المتجر', accepted: 'تم قبول الطلب', rejected: 'تم رفض الطلب', preparing: 'قيد التجهيز', shipped: 'تم الشحن', completed: 'مكتمل', cancelled: 'ملغي' } as Record<string, string>)[status] ?? status);
 type ProductListing = Product & { db_id?: string; store_id?: string };
 type Panel = 'account' | 'notifications' | 'seller' | 'seller-dashboard' | 'buyer-orders' | 'favorites' | 'product' | 'stores' | 'how' | 'admin' | null;
 
