@@ -47,18 +47,15 @@ jobs:
       - name: Install dependencies and save a reproducible lockfile
         shell: bash
         run: |
-          if [ -f package-lock.json ]; then
-            npm ci --no-audit --no-fund
-          else
-            npm install --no-audit --no-fund
-            npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm install --no-audit --no-fund
+          if ! git diff --quiet -- package-lock.json; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add package-lock.json
-            git commit -m "Add reproducible npm lockfile"
+            git commit -m "Update reproducible npm lockfile"
             git push
-            npm ci --no-audit --no-fund
           fi
+          npm ci --no-audit --no-fund
 
       - name: Verify Supabase public API connectivity
         run: |
@@ -84,6 +81,40 @@ jobs:
 
       - name: Generate Android project
         run: npx cap add android
+
+      - name: Register secure password-recovery deep link
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
+          tree = ET.parse(manifest)
+          root = tree.getroot()
+          ns = "{http://schemas.android.com/apk/res/android}"
+          activity = next((item for item in root.findall(".//activity") if item.get(ns + "name", "").endswith("MainActivity")), None)
+          if activity is None:
+              raise SystemExit("Capacitor MainActivity was not found in AndroidManifest.xml")
+          exists = any(
+              data.get(ns + "scheme") == "mr.bii3wchri.app"
+              and data.get(ns + "host") == "auth"
+              for intent in activity.findall("intent-filter")
+              for data in intent.findall("data")
+          )
+          if not exists:
+              intent = ET.SubElement(activity, "intent-filter")
+              ET.SubElement(intent, "action", {ns + "name": "android.intent.action.VIEW"})
+              ET.SubElement(intent, "category", {ns + "name": "android.intent.category.DEFAULT"})
+              ET.SubElement(intent, "category", {ns + "name": "android.intent.category.BROWSABLE"})
+              ET.SubElement(intent, "data", {
+                  ns + "scheme": "mr.bii3wchri.app",
+                  ns + "host": "auth",
+                  ns + "pathPrefix": "/reset",
+              })
+          tree.write(manifest, encoding="utf-8", xml_declaration=True)
+          print("Registered mr.bii3wchri.app://auth/reset deep link.")
+          PY
 
       - name: Copy web assets into Android project
         run: npx cap sync android
