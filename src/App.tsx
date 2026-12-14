@@ -20,6 +20,12 @@ export default function App() {
   const [notice, setNotice] = useState('');
   const [sellerSent, setSellerSent] = useState(false);
   const [sellerIntent, setSellerIntent] = useState(false);
+  const [purchaseIntent, setPurchaseIntent] = useState(false);
+  const [buyerRecipientName, setBuyerRecipientName] = useState('');
+  const [buyerPhone, setBuyerPhone] = useState('');
+  const [buyerCity, setBuyerCity] = useState('');
+  const [buyerDetails, setBuyerDetails] = useState('');
+  const [buyerNote, setBuyerNote] = useState('');
   const [sellerPhone, setSellerPhone] = useState('');
   const [publicStores, setPublicStores] = useState<any[]>([]);
   const [sellerStoreName, setSellerStoreName] = useState('');
@@ -125,8 +131,9 @@ export default function App() {
         });
         if (error) throw error;
         if (data.session) {
-          setPanel(sellerIntent ? 'seller' : null);
+          setPanel(sellerIntent ? 'seller' : purchaseIntent ? 'product' : null);
           setSellerIntent(false);
+          setPurchaseIntent(false);
           showNotice('تم إنشاء الحساب وتسجيل الدخول بنجاح.');
         } else {
           showNotice('تم إنشاء الحساب. افحص بريدك الإلكتروني لتأكيده ثم سجّل الدخول.');
@@ -138,8 +145,9 @@ export default function App() {
           password: authPassword,
         });
         if (error) throw error;
-        setPanel(sellerIntent ? 'seller' : null);
+        setPanel(sellerIntent ? 'seller' : purchaseIntent ? 'product' : null);
         setSellerIntent(false);
+        setPurchaseIntent(false);
         showNotice('تم تسجيل الدخول بنجاح.');
       }
     } catch (error) {
@@ -322,13 +330,35 @@ export default function App() {
 
   const handlePurchase = async (product: ProductListing) => {
     if (!product.db_id || !product.store_id) { showNotice('هذا الإعلان تجريبي، والشراء متاح للمنتجات المنشورة من المتاجر المعتمدة فقط.'); return; }
-    if (!supabase || !userEmail) { showNotice('سجّل الدخول بحساب مشتري أولًا لإتمام الطلب.'); setPanel('account'); return; }
-    if (userRole !== 'customer') { showNotice('الشراء متاح من حساب المشتري فقط.'); return; }
+    if (!supabase) { showNotice('خدمة الشراء غير متاحة حاليًا.'); return; }
+    const { data: authData, error: authError } = await supabase.auth.getUser();
+    if (authError) { showNotice(authError.message); return; }
+    if (!authData.user) {
+      setPurchaseIntent(true);
+      setPanel('account');
+      showNotice('سجّل الدخول أو أنشئ حسابًا، وسنعيدك إلى إتمام طلب الشراء.');
+      return;
+    }
+    if (userRole !== 'customer') { showNotice('الشراء متاح من حساب المشتري العادي.'); return; }
+    if (!buyerRecipientName.trim() || buyerRecipientName.trim().length < 2 || buyerPhone.trim().length < 6 || buyerCity.trim().length < 2 || buyerDetails.trim().length < 5) {
+      showNotice('أكمل اسم المستلم ورقم الهاتف والمدينة وعنوان التوصيل بالتفصيل.');
+      return;
+    }
     setAdminBusy(true);
     try {
-      const { data, error } = await supabase.rpc('place_order', { p_store_id: product.store_id, p_items: [{ product_id: product.db_id, quantity: 1 }], p_address_id: null, p_buyer_note: null });
+      const { data, error } = await supabase.rpc('place_order_with_address', {
+        p_store_id: product.store_id,
+        p_items: [{ product_id: product.db_id, quantity: 1 }],
+        p_recipient_name: buyerRecipientName.trim(),
+        p_phone: buyerPhone.trim(),
+        p_city: buyerCity.trim(),
+        p_details: buyerDetails.trim(),
+        p_buyer_note: buyerNote.trim() || null,
+      });
       if (error) throw error;
-      setPanel(null); showNotice('تم إرسال طلب الشراء إلى المتجر بنجاح. رقم الطلب: ' + data);
+      setPanel(null);
+      setBuyerNote('');
+      showNotice('تم إرسال طلب الشراء إلى المتجر مع بيانات التوصيل. رقم الطلب: ' + data);
     } catch (error) { showNotice(error instanceof Error ? error.message : 'تعذر إرسال طلب الشراء.'); }
     finally { setAdminBusy(false); }
   };
@@ -436,7 +466,7 @@ export default function App() {
         {panel === 'notifications' && <><span className="modal-icon"><Bell/></span><h2>الإشعارات</h2><div className="modal-empty"><Bell size={25}/><b>لا توجد إشعارات حتى الآن</b><span>ستظهر هنا تحديثات طلباتك ورسائل المتجر.</span></div></>}
         {panel === 'seller' && <>{sellerSent ? <><span className="modal-icon success"><CheckCircle2/></span><h2>تم إرسال طلب الانضمام كبائع</h2><p>تم حفظ طلبك. لإتمام إجراءات الانضمام، راسل إدارة بيع وشري عبر واتساب على الرقم <b dir="ltr">+222 44 24 68 48</b>، ثم ادفع رسوم الاشتراك البالغة <b>{SELLER_JOIN_FEE}</b>. بعد التواصل وإتمام الدفع ستراجع الإدارة طلبك وتوافق عليه أو ترفضه. لن تُفعّل صلاحية البيع قبل موافقة المدير.</p><a className="modal-primary" href={`https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent('السلام عليكم، أرسلت طلب الانضمام كبائع في منصة بيع وشري، وأريد إتمام إجراءات الاشتراك.')}`} target="_blank" rel="noopener noreferrer">مراسلة الإدارة عبر واتساب</a><button className="modal-secondary" onClick={() => setPanel(null)}>حسنًا</button></> : <><span className="modal-icon"><Store/></span><h2>طلب الانضمام كبائع</h2><p>يمكنك التسوق كمستخدم عادي دون موافقة الإدارة. إذا أردت فتح متجر، أرسل طلب الانضمام؛ رسوم الاشتراك {SELLER_JOIN_FEE}، وتُستكمل الإجراءات عبر واتساب الإدارة <b dir="ltr">+222 44 24 68 48</b>.</p><label>اسم المتجر<input className="modal-input" placeholder="اكتب اسم متجرك" value={sellerStoreName} onChange={(event) => setSellerStoreName(event.target.value)}/></label><label>رقم الهاتف (اختياري)<input className="modal-input" type="tel" dir="ltr" placeholder="+222..." value={sellerPhone} onChange={(event) => setSellerPhone(event.target.value)}/></label><label>المدينة<select className="modal-input" value={sellerCity} onChange={(event) => setSellerCity(event.target.value)}><option value="" disabled>اختر المدينة</option><option>نواكشوط</option><option>نواذيبو</option><option>أطار</option><option>كيفه</option><option>العيون</option><option>مدينة أخرى</option></select></label><label>نوع المنتجات ووصف المتجر<textarea className="modal-input" rows={3} placeholder="اكتب نوع المنتجات التي ستبيعها ووصفًا مختصرًا للمتجر" value={sellerDescription} onChange={(event) => setSellerDescription(event.target.value)}/></label><button className="modal-primary" disabled={adminBusy} onClick={submitSellerApplication}>{adminBusy ? 'جارٍ إرسال الطلب...' : 'إرسال طلب الانضمام'}</button><small className="demo-note">سيُحفظ الطلب في قاعدة البيانات ولن تُمنح صلاحية البائع إلا بعد موافقة المدير العام.</small></>}</>}
         {panel === 'favorites' && <><span className="modal-icon"><Heart/></span><h2>منتجاتك المفضلة</h2>{favorites.length ? <div className="favorite-list">{products.filter((p) => favorites.includes(p.id)).map((p) => <button key={p.id} onClick={() => openProduct(p)}><img src={p.image} alt=""/><span><b>{p.title}</b><small>{formatPrice(p.price)}</small></span></button>)}</div> : <div className="modal-empty"><Heart size={25}/><b>لم تضف منتجات للمفضلة بعد</b><span>اضغط على القلب في أي منتج لحفظه هنا.</span></div>}</>}
-        {panel === 'product' && selectedProduct && <><div className="detail-image"><img src={selectedProduct.image} alt={selectedProduct.title}/></div><span className="product-category">{selectedProduct.category}</span><h2>{selectedProduct.title}</h2><strong className="detail-price">{formatPrice(selectedProduct.price)}</strong><p><MapPin size={15}/> {selectedProduct.city} · {selectedProduct.condition}</p><button className="modal-primary" disabled={adminBusy} onClick={() => handlePurchase(selectedProduct)}>طلب شراء</button><button className="modal-secondary" onClick={() => toggleFavorite(selectedProduct.id)}>{favorites.includes(selectedProduct.id) ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}</button><small className="demo-note">{selectedProduct.db_id ? "منتج منشور من متجر معتمد؛ يمكنك إرسال طلب شراء حقيقي." : "هذا منتج تجريبي للعرض فقط، ولا يمكن شراؤه."}</small></>}
+        {panel === 'product' && selectedProduct && <><div className="detail-image"><img src={selectedProduct.image} alt={selectedProduct.title}/></div><span className="product-category">{selectedProduct.category}</span><h2>{selectedProduct.title}</h2><strong className="detail-price">{formatPrice(selectedProduct.price)}</strong><p><MapPin size={15}/> {selectedProduct.city} · {selectedProduct.condition}</p>{selectedProduct.db_id && <div className="seller-product-form"><h3>بيانات التوصيل</h3><label>اسم المستلم<input className="modal-input" value={buyerRecipientName} onChange={(e) => setBuyerRecipientName(e.target.value)} placeholder="الاسم الكامل"/></label><label>رقم الهاتف<input className="modal-input" type="tel" dir="ltr" value={buyerPhone} onChange={(e) => setBuyerPhone(e.target.value)} placeholder="+222..."/></label><label>المدينة<input className="modal-input" value={buyerCity} onChange={(e) => setBuyerCity(e.target.value)} placeholder="مدينة التوصيل"/></label><label>العنوان بالتفصيل<input className="modal-input" value={buyerDetails} onChange={(e) => setBuyerDetails(e.target.value)} placeholder="الحي، الشارع، أقرب معلم"/></label><label>ملاحظة للمتجر (اختياري)<textarea className="modal-input" rows={2} value={buyerNote} onChange={(e) => setBuyerNote(e.target.value)} placeholder="أي تفاصيل إضافية"/></label></div>}<button className="modal-primary" disabled={adminBusy || !selectedProduct.db_id} onClick={() => handlePurchase(selectedProduct)}>{adminBusy ? 'جارٍ إرسال الطلب...' : 'تأكيد طلب الشراء'}</button><button className="modal-secondary" onClick={() => toggleFavorite(selectedProduct.id)}>{favorites.includes(selectedProduct.id) ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}</button><small className="demo-note">{selectedProduct.db_id ? "أدخل بيانات التوصيل لإرسال طلبك مباشرة إلى المتجر." : "هذا منتج تجريبي للعرض فقط، ولا يمكن شراؤه."}</small></>}
         {panel === 'stores' && <><span className="modal-icon"><Store/></span><h2>المتاجر المعتمدة</h2>{publicStores.length ? <div className="admin-applications">{publicStores.map((store) => <article className="admin-application" key={store.id}><b>{store.name}</b><span>{store.city}</span><p>{store.description || 'متجر معتمد على منصة بيع وشري.'}</p></article>)}</div> : <div className="modal-empty"><Store size={25}/><b>لا توجد متاجر معتمدة منشورة بعد</b><span>ستظهر المتاجر هنا بعد موافقة الإدارة على طلبات البائعين.</span></div>}</>}
         {panel === 'how' && <><span className="modal-icon"><ShieldCheck/></span><h2>كيف تعمل بيع وشري؟</h2><ol className="how-list"><li>تصفّح المنتجات وابحث عمّا تحتاجه.</li><li>افتح المنتج وتعرّف على سعره ومدينته.</li><li>أنشئ حسابًا لمتابعة مشترياتك.</li><li>إذا أردت البيع، قدّم طلب انضمام وانتظر موافقة الإدارة.</li></ol><button className="modal-primary" onClick={() => setPanel(null)}>فهمت</button></>}
       </section></div>}
