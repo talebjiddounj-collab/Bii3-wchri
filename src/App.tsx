@@ -36,6 +36,8 @@ export default function App() {
   const [authMode, setAuthMode] = useState<'login' | 'signup' | 'forgot' | 'recovery'>('login');
   const [recoveryConfirmPassword, setRecoveryConfirmPassword] = useState('');
   const [authEmail, setAuthEmail] = useState('');
+  const [authPhone, setAuthPhone] = useState('');
+  const [legacyEmailMode, setLegacyEmailMode] = useState(false);
   const [authPassword, setAuthPassword] = useState('');
   const [authName, setAuthName] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
@@ -99,12 +101,12 @@ export default function App() {
       return role;
     };
     supabase.auth.getSession().then(({ data }) => {
-      if (active) setUserEmail(data.session?.user.email ?? '');
+      if (active) setUserEmail(data.session?.user.phone ?? data.session?.user.email ?? '');
       loadProfile(data.session?.user.id);
     });
     const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
       if (!active) return;
-      setUserEmail(session?.user.email ?? '');
+      setUserEmail(session?.user.phone ?? session?.user.email ?? '');
       loadProfile(session?.user.id);
       if (event === 'PASSWORD_RECOVERY') {
         setAuthMode('recovery');
@@ -124,7 +126,12 @@ export default function App() {
       showNotice('إعداد الاتصال غير موجود. أضف متغيرات Supabase في إعدادات المشروع ثم أعد تشغيله.');
       return;
     }
-    if (!authEmail.trim() || !authPassword) {
+    const normalizedPhone = authPhone.trim().replace(/[\s()-]/g, '').replace(/^00/, '+').replace(/^222/, '+222');
+    if (!legacyEmailMode && (!/^\+\d{8,15}$/.test(normalizedPhone) || !authPassword)) {
+      showNotice('أدخل رقم هاتف صحيحًا مع مفتاح الدولة. لموريتانيا استخدم +222 متبوعًا بثمانية أرقام.');
+      return;
+    }
+    if (legacyEmailMode && (!authEmail.trim() || !authPassword)) {
       showNotice('أدخل البريد الإلكتروني وكلمة المرور.');
       return;
     }
@@ -140,9 +147,9 @@ export default function App() {
     try {
       if (authMode === 'signup') {
         const { data, error } = await supabase.auth.signUp({
-          email: authEmail.trim(),
+          phone: normalizedPhone,
           password: authPassword,
-          options: { data: { full_name: authName.trim(), display_name: authName.trim() } },
+          options: { data: { full_name: authName.trim(), display_name: authName.trim(), phone: normalizedPhone } },
         });
         if (error) throw error;
         if (data.session) {
@@ -157,16 +164,13 @@ export default function App() {
           }
           setOnboardingRole(null);
         } else {
-          showNotice(onboardingRole === 'seller'
-            ? 'تم إنشاء الحساب. أكّد بريدك الإلكتروني ثم سجّل الدخول لإرسال طلب متجرك.'
-            : 'تم إنشاء الحساب. افحص بريدك الإلكتروني لتأكيده ثم سجّل الدخول.');
+          showNotice('لم تُنشأ جلسة دخول بعد التسجيل. يجب تعطيل تأكيد الهاتف في إعدادات Supabase حتى يعمل التسجيل دون SMS.');
           setAuthMode('login');
         }
       } else {
-        const { data: signedIn, error } = await supabase.auth.signInWithPassword({
-          email: authEmail.trim(),
-          password: authPassword,
-        });
+        const { data: signedIn, error } = await supabase.auth.signInWithPassword(legacyEmailMode
+          ? { email: authEmail.trim(), password: authPassword }
+          : { phone: normalizedPhone, password: authPassword });
         if (error) throw error;
         const { data: profile } = await supabase.from('profiles').select('role').eq('id', signedIn.user.id).maybeSingle();
         const role = profile?.role ?? 'customer';
